@@ -1,0 +1,312 @@
+# Ford F-150 Lightning telemetry profile.
+#
+# Every signal here is read passively from the bus openpilot already listens
+# to. Nothing is polled.
+#
+# evidence:
+#   validated  confirmed on a real truck against a second source (say which in docs/signals.md)
+#   observed   present on a 2023 Standard Range truck with plausible values,
+#              not yet compared with a second source
+#   openpilot  openpilot itself reads this signal on this platform
+#   pr4108     matched against OBD PIDs on a 2022 Extended Range truck (opendbc PR 4108)
+#   dbc        defined in opendbc's Ford DBC, not yet confirmed on a Lightning
+#
+# "observed" and "validated" come from three captures on 2026-12-18 on a
+# 2023 Standard Range truck: off and AC charging, on and parked, and the
+# first 90 seconds of a drive. See the validation log in docs/signals.md.
+#
+# The agent samples the bus (see canreader.py). Give signals from messages
+# slower than 10 Hz a max_age_s of 45 or more.
+
+name = "Ford F-150 Lightning"
+fingerprints = ["FORD_F_150_LIGHTNING_MK1"]
+dbc = "dbc/ford_f150_lightning.dbc"
+bus = 0
+
+[ev]
+charging_current_threshold_a = 1.0
+# Above the largest onboard AC charger (19.2 kW on Extended Range trucks).
+dc_power_threshold_kw = 20.0
+
+# --- high voltage battery -------------------------------------------------
+
+[signals."hv_battery.soc_displayed"]
+message = "Battery_Traction_4_FD1"
+signal = "BattTracSoc_Pc_Dsply"
+evidence = "observed"
+max_age_s = 30
+
+[signals."hv_battery.soc"]
+message = "Battery_Traction_4_FD1"
+signal = "BattTracSoc2_Pc_Actl"
+evidence = "observed"
+max_age_s = 30
+
+# 1 Hz message.
+[signals."hv_battery.energy_remaining"]
+message = "Battery_Traction_6_FD1"
+signal = "BattTrac_E_Remain"
+evidence = "observed"
+max_age_s = 60
+
+# Positive is discharge. BattTrac_I_Actl in 0x7A is stuck at -750 A on this
+# truck too, as PR 4108 found, so current comes from 0x7B.
+[signals."hv_battery.current"]
+message = "Battery_Traction_Current_FD1"
+signal = "BattTrac2_I_Actl"
+evidence = "observed"
+max_age_s = 5
+
+# Three other modules reported the same high-voltage bus within 1 V in the
+# same capture (0x185, 0x411 and 0x441).
+[signals."hv_battery.voltage"]
+message = "Battery_Traction_1_FD1"
+signal = "BattTrac_U_Actl"
+evidence = "validated"
+max_age_s = 5
+valid_min = 100
+
+[signals."hv_battery.temp"]
+message = "Battery_Traction_4_FD1"
+signal = "BattTrac_Te_Actl"
+evidence = "observed"
+max_age_s = 120
+valid_max = 120
+
+[signals."hv_battery.cell_temp_min"]
+message = "Battery_Traction_Cells_FD1"
+signal = "BattTracCellMin_Te_Actl"
+evidence = "observed"
+max_age_s = 120
+valid_max = 120
+
+[signals."hv_battery.cell_temp_max"]
+message = "Battery_Traction_Cells_FD1"
+signal = "BattTracCellMax_Te_Actl"
+evidence = "observed"
+max_age_s = 120
+valid_max = 120
+
+[signals."hv_battery.coolant_temp"]
+message = "Battery_Traction_3_FD1"
+signal = "BattTracClnt_Te_Actl"
+evidence = "observed"
+max_age_s = 120
+valid_max = 67
+
+# --- charging -------------------------------------------------------------
+
+# Read 3 during AC charging and 0 when unplugged. The other values are not
+# understood yet, so charging.active is derived from pack current instead
+# (see derive.py).
+[signals."charging.status_code"]
+message = "Battery_Traction_4_FD1"
+signal = "HvChrgr_D_Stat"
+evidence = "observed"
+max_age_s = 30
+
+# Read 7 ("ChargingAC") during an AC charge and 0 ("NotReady") when
+# unplugged. The other states have not been seen. ChrgStat_D_Dsply in 0x312
+# read "NotUsed" during the charge, so it is not used. 1 Hz message.
+[signals."charging.display_status"]
+message = "PreCond_Hev_Data1_FD1"
+signal = "ChrgStat_D2_Dsply"
+evidence = "observed"
+max_age_s = 120
+map = { 0 = "not_ready", 1 = "fault", 2 = "fault", 3 = "charger_incompatible", 4 = "charger_not_detected", 5 = "paused", 6 = "scheduled", 7 = "charging_ac", 8 = "charging_dc", 9 = "charging_wireless", 10 = "maintaining", 11 = "preconditioning_cabin", 12 = "preconditioning_drive", 13 = "complete" }
+
+# Read 1 while plugged in and 0 after the truck was unplugged.
+[signals."charging.plugged_in"]
+message = "VehicleOperatingModes"
+signal = "PlgActvArb_B_Actl"
+evidence = "observed"
+max_age_s = 10
+map = { 0 = false, 1 = true }
+
+# Read 3 (85%), which the owner confirmed as the charge limit at home. It
+# changed to 0 (100%) a minute into a drive, so it follows the truck's
+# location-based charge settings. 1 Hz message.
+[signals."charging.target_soc"]
+message = "MHT_EV_Wakeup_FD1"
+signal = "BattChrgTrgtSoC_D_Rq"
+evidence = "observed"
+max_age_s = 120
+map = { 0 = 100, 1 = 95, 2 = 90, 3 = 85, 4 = 80, 5 = 70, 6 = 60, 7 = 50 }
+
+# Minutes. Read 148 with 28% left to add at 10 kW, which works out to about
+# 2.5 hours. The truck keeps an estimate when it is unplugged too (46 with
+# the truck on, then 283 once the target became 100%), so the agent only
+# reports it while plugged in. See derive.py.
+[signals."charging.time_to_full"]
+message = "Cluster_HEV_Data4_FD1"
+signal = "BattChrgCmpltPt_T_Est"
+evidence = "observed"
+max_age_s = 30
+valid_max = 2045
+
+[signals."charging.power_available"]
+message = "Charger_Data_FD1"
+signal = "ChrgrPwAvail_Pw_Actl"
+evidence = "observed"
+max_age_s = 30
+
+# PR 4108 saw this during DC fast charging. On this truck the message is
+# absent with the truck off and present at 1 Hz with the truck on, where it
+# reads a placeholder of 1638.3 A. valid_max drops the placeholder. A real
+# limit has not been seen yet.
+[signals."charging.dc_current_limit"]
+message = "DC_Charge_Limits_FD1"
+signal = "DcChrgMax_I_Rq"
+evidence = "pr4108"
+max_age_s = 45
+valid_max = 1000
+
+# --- vehicle --------------------------------------------------------------
+
+# Read "Off" with the truck off and "Run" with it on. Accessory and start
+# have not been seen. 2 Hz message.
+[signals."vehicle.ignition"]
+message = "BodyInfo_3_FD1"
+signal = "Ignition_Status"
+evidence = "observed"
+max_age_s = 60
+map = { 1 = "off", 2 = "accessory", 4 = "run", 8 = "start" }
+
+# Within 0.7 km/h of the AutoPi's poll of PID 1505 at eleven speeds from
+# 0 to 72 km/h.
+[signals."vehicle.speed"]
+message = "BrakeSysFeatures"
+signal = "Veh_V_ActlBrk"
+evidence = "validated"
+max_age_s = 3
+valid_max = 400
+
+# Park and drive both agreed with the AutoPi's poll of PID 1E12. Reverse,
+# neutral and low have not been checked.
+[signals."vehicle.gear"]
+message = "Gear_Shift_by_Wire_FD1"
+signal = "TrnRng_D_RqGsm"
+evidence = "validated"
+max_age_s = 5
+map = { 0 = "park", 1 = "reverse", 2 = "neutral", 3 = "drive", 4 = "sport", 5 = "low" }
+
+[signals."vehicle.odometer"]
+message = "Cluster_Info1_FD1"
+signal = "OdometerMasterValue"
+evidence = "observed"
+max_age_s = 120
+valid_min = 1
+valid_max = 16777213
+
+# Read 157 km (98 miles) at 57% and 241 km at 76.5%. The owner recalled
+# about 98 miles on the dash at 57%. VehElRngeNut_L_Dsply in 0x352 is the
+# range expected at the charge target: it read 303 km with an 85% target and
+# 356 km after the target became 100%. 1 Hz message.
+[signals."vehicle.range_estimated"]
+message = "MtrTrac_Data2_FD1"
+signal = "VehElRnge_L_Dsply"
+evidence = "observed"
+max_age_s = 120
+valid_max = 409
+
+# Climate_Control_Data_FD1.Outside_Air_Temp_Stat read its "no data" value
+# (87 degC) with the truck off, and the filtered value the dash shows with
+# the truck on. This signal works in both states. It matched the AutoPi's
+# poll of PID DD05 at 3, 7 and 8 degC, and it moves faster than the dash.
+[signals."vehicle.outside_temp"]
+message = "EngineClimateData"
+signal = "AirAmb_Te_Actl"
+evidence = "validated"
+max_age_s = 120
+valid_min = -60
+valid_max = 100
+
+# With the truck on it rose from 17 to 25 degC as the heater warmed the
+# cabin. With the truck off it reads a placeholder of exactly 0.0 degC, so
+# it is only reported while the ignition is on. Not compared with a second
+# source.
+[signals."vehicle.cabin_temp"]
+message = "Climate_Cntrl_Data_2_FD1"
+signal = "CabnAmb_Te_Actl"
+evidence = "observed"
+max_age_s = 120
+valid_max = 70
+when = { field = "vehicle.ignition", in = ["run", "start"] }
+
+# Both motor temperatures equalled the AutoPi's polls of PIDs 481F and 4824
+# (coil 18 degC; inverter 34, 35 and 43 degC).
+[signals."motor.coil_temp"]
+message = "MtrTracData_1_FD1"
+signal = "MtrTrac2Coil_Te_Actl"
+evidence = "validated"
+max_age_s = 120
+valid_max = 212
+
+[signals."motor.inverter_temp"]
+message = "MtrTracData_1_FD1"
+signal = "MtrTrac2Inv_Te_Actl"
+evidence = "validated"
+max_age_s = 120
+valid_max = 212
+
+[signals."lv_battery.soc"]
+message = "Battery_Mgmt_3_FD1"
+signal = "BSBattSOC"
+evidence = "observed"
+max_age_s = 120
+valid_max = 100
+
+# Read 15.0 V while charging, when the truck was commanding 14.975 V from
+# the DC-DC converter (BattULoChrg_U_Cmd in 0x43E), and 12.9 to 14.8 V with
+# the truck on. 0xFF is taken to mean "no data".
+[signals."lv_battery.voltage"]
+message = "Body_Info_4_FD1"
+signal = "BattULo_U_Actl"
+evidence = "observed"
+max_age_s = 10
+valid_min = 1
+valid_max = 15.875
+
+# Commanded position, 0 (closed) to 15 (open), reported as a percentage.
+# Has only ever read 0, as has the AutoPi's poll of PID 0580, so the scale
+# is unchecked.
+[signals."grille.shutter_position"]
+message = "PowertrainData_2"
+signal = "GrllShtrPos_D_Cmd"
+evidence = "dbc"
+max_age_s = 120
+scale = 6.6666667
+
+# --- tires (kPa) ----------------------------------------------------------
+
+[signals."tires.fl_pressure"]
+message = "Tire_Pressure_Data_FD1"
+signal = "Tire_Press_LF_Data"
+evidence = "observed"
+max_age_s = 300
+valid_min = 50
+valid_max = 1000
+
+[signals."tires.fr_pressure"]
+message = "Tire_Pressure_Data_FD1"
+signal = "Tire_Press_RF_Data"
+evidence = "observed"
+max_age_s = 300
+valid_min = 50
+valid_max = 1000
+
+[signals."tires.rl_pressure"]
+message = "Tire_Pressure_Data_FD1"
+signal = "Tire_Press_LR_OLR_Data"
+evidence = "observed"
+max_age_s = 300
+valid_min = 50
+valid_max = 1000
+
+[signals."tires.rr_pressure"]
+message = "Tire_Pressure_Data_FD1"
+signal = "Tire_Press_RR_ORR_Data"
+evidence = "observed"
+max_age_s = 300
+valid_min = 50
+valid_max = 1000

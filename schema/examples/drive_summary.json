@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "type": "drive_summary",
+  "ts": 1797627700.0,
+  "agent": { "version": "0.1.0" },
+  "device": { "id": "0123456789abcdef", "type": "mici" },
+  "vehicle": { "fingerprint": "FORD_F_150_LIGHTNING_MK1" },
+  "drive": {
+    "id": "6f1c2a9e-4b7d-4e2a-9c3f-1d8e5b7a0c42",
+    "start_ts": 1797625800.0,
+    "end_ts": 1797627700.0,
+    "duration_s": 1900.0,
+    "distance_km": 31.42,
+    "engaged_s": 1650.0,
+    "engaged_km": 29.8,
+    "lat_active_s": 1650.0,
+    "long_active_s": 0.0,
+    "disengagements": 3,
+    "steering_overrides": 5,
+    "max_speed_kph": 113.2,
+    "energy_used_kwh": 10.25,
+    "energy_source": "energy_remaining",
+    "soc_start": 80.0,
+    "soc_end": 71.5
+  }
+}

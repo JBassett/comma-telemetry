@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "type": "telemetry",
+  "ts": 1797625800.5,
+  "agent": { "version": "0.1.0" },
+  "device": { "id": "0123456789abcdef", "type": "mici", "fork": "firestar5683/StarPilot", "branch": "stable", "commit": "ca8a590abc", "version": "7.0" },
+  "vehicle": { "fingerprint": "FORD_F_150_LIGHTNING_MK1", "brand": "ford", "profile": "FORD_F_150_LIGHTNING_MK1", "name": "Ford F-150 Lightning" },
+  "fields": {
+    "openpilot.onroad": true,
+    "openpilot.engaged": true,
+    "openpilot.lat_active": true,
+    "openpilot.long_active": false,
+    "openpilot.state": "enabled",
+    "vehicle.speed": 88.4,
+    "vehicle.gear": "drive",
+    "hv_battery.soc_displayed": 71.5,
+    "hv_battery.energy_remaining": 68.35,
+    "hv_battery.voltage": 352.5,
+    "hv_battery.current": 61.2,
+    "hv_battery.power": 21.573,
+    "charging.active": false,
+    "charging.dc_fast": false,
+    "tires.fl_pressure": 290,
+    "location.latitude": 40.0,
+    "location.longitude": -75.0,
+    "location.heading": 181.2,
+    "device.cpu_temp": 61.0,
+    "device.network_type": "cell4G",
+    "device.network_metered": true
+  }
+}

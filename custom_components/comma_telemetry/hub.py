@@ -1,0 +1,325 @@
+"""Receives agent messages and holds the state the entities show."""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime
+from typing import Any
+
+from aiohttp import web
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .abrp import AbrpExporter
+from .catalog import BINARY_SENSOR, COMMA, FIELDS, SENSOR, VEHICLE, FieldSpec
+from .const import (
+    CONF_ABRP_API_KEY,
+    CONF_ABRP_CAR_MODEL,
+    CONF_ABRP_ENABLED,
+    CONF_ABRP_INTERVAL,
+    CONF_ABRP_TOKEN,
+    DEFAULT_ABRP_INTERVAL,
+    DEVICE_MODELS,
+    DOMAIN,
+    MAX_PAYLOAD_BYTES,
+    ONLINE_TIMEOUT_S,
+    SCHEMA_VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+STORAGE_VERSION = 1
+MAX_DRIVE_IDS = 100
+MAX_UNKNOWN_KEYS = 100
+
+TOTAL_KEYS = (
+    "drives",
+    "distance_km",
+    "engaged_km",
+    "drive_time_h",
+    "engaged_time_h",
+    "disengagements",
+    "energy_used_kwh",
+)
+
+_DRIVE_REQUIRED = ("duration_s", "distance_km", "engaged_s", "engaged_km", "disengagements")
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _valid(spec: FieldSpec, value: Any) -> bool:
+    if spec.platform == BINARY_SENSOR:
+        return isinstance(value, bool)
+    if spec.platform == SENSOR and spec.options is not None:
+        return isinstance(value, str)
+    return _is_number(value)
+
+
+class TelemetryHub:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.values: dict[str, Any] = {}
+        self.known_keys: set[str] = set()
+        self.unknown_keys: set[str] = set()
+        self.device_info: dict[str, Any] = {}
+        self.vehicle_info: dict[str, Any] = {}
+        self.agent_version: str | None = None
+        self.last_seen: datetime | None = None
+        self.online = False
+        self.last_drive: dict[str, Any] | None = None
+        self.totals: dict[str, float] = dict.fromkeys(TOTAL_KEYS, 0.0)
+        # Drive IDs already counted, oldest first, with each drive's end time (None if unknown).
+        self._drives_seen: dict[str, float | None] = {}
+        # Device registry IDs of the comma and the vehicle, set by async_register_devices.
+        self._device_ids: dict[str, str] = {}
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self._offline_timer: CALLBACK_TYPE | None = None
+
+        self.signal_update = f"{DOMAIN}_{entry.entry_id}_update"
+        self.signal_new_fields = f"{DOMAIN}_{entry.entry_id}_new_fields"
+        self.signal_status = f"{DOMAIN}_{entry.entry_id}_status"
+
+        self.abrp: AbrpExporter | None = None
+        options = entry.options
+        if options.get(CONF_ABRP_ENABLED) and options.get(CONF_ABRP_TOKEN) and options.get(CONF_ABRP_API_KEY):
+            self.abrp = AbrpExporter(
+                async_get_clientsession(hass),
+                options[CONF_ABRP_TOKEN],
+                options[CONF_ABRP_API_KEY],
+                options.get(CONF_ABRP_CAR_MODEL),
+                float(options.get(CONF_ABRP_INTERVAL, DEFAULT_ABRP_INTERVAL)),
+            )
+
+    # --- persistence -----------------------------------------------------
+
+    async def async_load(self) -> None:
+        data = await self._store.async_load() or {}
+        self.known_keys = {key for key in data.get("known_keys", []) if key in FIELDS}
+        stored_totals = data.get("totals", {})
+        for key in TOTAL_KEYS:
+            if _is_number(stored_totals.get(key)):
+                self.totals[key] = float(stored_totals[key])
+        ends = data.get("drive_ends")
+        ends = ends if isinstance(ends, dict) else {}
+        for item in data.get("drive_ids", [])[-MAX_DRIVE_IDS:]:
+            end = ends.get(str(item))
+            self._drives_seen[str(item)] = float(end) if _is_number(end) else None
+        last_drive = data.get("last_drive")
+        self.last_drive = last_drive if isinstance(last_drive, dict) else None
+        self.device_info = data.get("device_info", {}) or {}
+        self.vehicle_info = data.get("vehicle_info", {}) or {}
+
+    @callback
+    def _data_to_save(self) -> dict[str, Any]:
+        return {
+            "known_keys": sorted(self.known_keys),
+            "totals": self.totals,
+            "drive_ids": list(self._drives_seen),
+            "drive_ends": {key: end for key, end in self._drives_seen.items() if end is not None},
+            "last_drive": self.last_drive,
+            "device_info": self.device_info,
+            "vehicle_info": self.vehicle_info,
+        }
+
+    async def async_remove_store(self) -> None:
+        await self._store.async_remove()
+
+    @callback
+    def async_shutdown(self) -> None:
+        if self._offline_timer is not None:
+            self._offline_timer()
+            self._offline_timer = None
+
+    # --- webhook ---------------------------------------------------------
+
+    async def async_handle_webhook(self, hass: HomeAssistant, webhook_id: str, request: web.Request) -> web.Response:
+        try:
+            body = await request.read()
+        except Exception:  # client went away mid-request
+            return web.Response(status=400)
+        if len(body) > MAX_PAYLOAD_BYTES:
+            return web.Response(status=413)
+        try:
+            message = json.loads(body)
+        except ValueError:
+            return web.json_response({"error": "invalid JSON"}, status=400)
+        if not isinstance(message, dict) or message.get("schema") != SCHEMA_VERSION:
+            return web.json_response({"error": "unsupported schema"}, status=400)
+
+        kind = message.get("type")
+        if kind == "telemetry":
+            fields = message.get("fields")
+            if not isinstance(fields, dict):
+                return web.json_response({"error": "fields missing"}, status=400)
+            self._seen(message)
+            self._handle_telemetry(fields)
+        elif kind == "drive_summary":
+            drive = message.get("drive")
+            if not isinstance(drive, dict) or not all(_is_number(drive.get(key)) for key in _DRIVE_REQUIRED):
+                return web.json_response({"error": "drive missing or incomplete"}, status=400)
+            self._seen(message)
+            await self._async_handle_drive(drive)
+        else:
+            return web.json_response({"error": "unknown type"}, status=400)
+        return web.json_response({"ok": True})
+
+    @callback
+    def _seen(self, message: dict[str, Any]) -> None:
+        self.last_seen = dt_util.utcnow()
+        was_online = self.online
+        self.online = True
+        if self._offline_timer is not None:
+            self._offline_timer()
+        self._offline_timer = async_call_later(self.hass, ONLINE_TIMEOUT_S, self._went_offline)
+
+        agent = message.get("agent")
+        if isinstance(agent, dict) and isinstance(agent.get("version"), str):
+            self.agent_version = agent["version"]
+
+        changed = False
+        for attr, key in (("device_info", "device"), ("vehicle_info", "vehicle")):
+            incoming = message.get(key)
+            if isinstance(incoming, dict):
+                cleaned = {k: v for k, v in incoming.items() if isinstance(k, str) and isinstance(v, str)}
+                if cleaned and cleaned != getattr(self, attr):
+                    setattr(self, attr, cleaned)
+                    changed = True
+        if changed:
+            self._update_device_registry()
+            self._store.async_delay_save(self._data_to_save, 10)
+        if changed or not was_online:
+            async_dispatcher_send(self.hass, self.signal_status)
+
+    @callback
+    def _went_offline(self, _now: datetime) -> None:
+        self._offline_timer = None
+        self.online = False
+        async_dispatcher_send(self.hass, self.signal_status)
+
+    @callback
+    def _handle_telemetry(self, fields: dict[str, Any]) -> None:
+        new_keys: list[str] = []
+        accepted: dict[str, Any] = {}
+        for key, value in fields.items():
+            spec = FIELDS.get(key)
+            if spec is None:
+                if len(self.unknown_keys) < MAX_UNKNOWN_KEYS and isinstance(key, str):
+                    self.unknown_keys.add(key)
+                continue
+            if not _valid(spec, value):
+                continue
+            accepted[key] = value
+            if key not in self.known_keys:
+                self.known_keys.add(key)
+                new_keys.append(key)
+        self.values.update(accepted)
+
+        if new_keys:
+            self._store.async_delay_save(self._data_to_save, 10)
+            async_dispatcher_send(self.hass, self.signal_new_fields, new_keys)
+        async_dispatcher_send(self.hass, self.signal_update)
+
+        if self.abrp is not None and self.abrp.due():
+            # Only what this message carried. Retained values may be stale.
+            self.entry.async_create_background_task(
+                self.hass, self._async_send_abrp(accepted), name=f"{DOMAIN}_abrp_send"
+            )
+
+    async def _async_send_abrp(self, fields: dict[str, Any]) -> None:
+        assert self.abrp is not None
+        await self.abrp.async_send(fields)
+        async_dispatcher_send(self.hass, self.signal_status)
+
+    async def _async_handle_drive(self, drive: dict[str, Any]) -> None:
+        drive_id = str(drive.get("id", ""))
+        if not drive_id:
+            return
+        end_ts = float(drive["end_ts"]) if _is_number(drive.get("end_ts")) else None
+        if drive_id in self._drives_seen:
+            # A retry resends the same summary. A different end time means a second
+            # drive arrived with an ID already used, as agent 0.1.0 can send.
+            seen_end = self._drives_seen[drive_id]
+            if seen_end is not None and end_ts is not None and seen_end != end_ts:
+                _LOGGER.warning(
+                    "Ignored a drive summary because its ID %s was already used by another drive. "
+                    "Update the agent on the comma so each drive gets its own ID",
+                    drive_id,
+                )
+            return
+        self._drives_seen[drive_id] = end_ts
+        while len(self._drives_seen) > MAX_DRIVE_IDS:
+            del self._drives_seen[next(iter(self._drives_seen))]
+
+        self.totals["drives"] += 1
+        self.totals["distance_km"] += max(drive["distance_km"], 0.0)
+        self.totals["engaged_km"] += max(drive["engaged_km"], 0.0)
+        self.totals["drive_time_h"] += max(drive["duration_s"], 0.0) / 3600
+        self.totals["engaged_time_h"] += max(drive["engaged_s"], 0.0) / 3600
+        self.totals["disengagements"] += max(int(drive["disengagements"]), 0)
+        energy = drive.get("energy_used_kwh")
+        if _is_number(energy) and energy > 0:
+            self.totals["energy_used_kwh"] += energy
+
+        self.last_drive = drive
+        await self._store.async_save(self._data_to_save())
+        async_dispatcher_send(self.hass, self.signal_update)
+
+    # --- devices ---------------------------------------------------------
+
+    def identifiers(self, device: str) -> set[tuple[str, str]]:
+        return {(DOMAIN, f"{self.entry.entry_id}_{device}")}
+
+    def device_fields(self, device: str) -> dict[str, Any]:
+        """Name, maker, model and software of one device, as plain values."""
+        if device == COMMA:
+            info = self.device_info
+            software = " ".join(str(info[k]) for k in ("fork", "branch", "version") if info.get(k))
+            return {
+                "name": self.entry.title,
+                "manufacturer": "comma.ai",
+                "model": DEVICE_MODELS.get(info.get("type", ""), info.get("type")),
+                "sw_version": software or None,
+                "serial_number": info.get("id"),
+            }
+        info = self.vehicle_info
+        brand = info.get("brand")
+        return {
+            "name": info.get("name") or f"{self.entry.title} vehicle",
+            "manufacturer": brand.title() if isinstance(brand, str) else None,
+            "model": info.get("fingerprint"),
+        }
+
+    def device_registry_info(self, device: str) -> dr.DeviceInfo:
+        # No via_device: Home Assistant deprecated it, and it raises when the UI adds an
+        # entity again, such as after an entity ID rename. async_register_devices links
+        # the vehicle to the comma instead.
+        return dr.DeviceInfo(identifiers=self.identifiers(device), **self.device_fields(device))
+
+    @callback
+    def async_register_devices(self) -> None:
+        """Create both devices and link the vehicle to the comma. Run before the platforms."""
+        registry = dr.async_get(self.hass)
+        for device in (COMMA, VEHICLE):
+            entry = registry.async_get_or_create(
+                config_entry_id=self.entry.entry_id,
+                identifiers=self.identifiers(device),
+                **self.device_fields(device),
+            )
+            self._device_ids[device] = entry.id
+        registry.async_update_device(self._device_ids[VEHICLE], via_device_id=self._device_ids[COMMA])
+
+    @callback
+    def _update_device_registry(self) -> None:
+        registry = dr.async_get(self.hass)
+        for device, device_id in self._device_ids.items():
+            if registry.async_get(device_id) is not None:
+                registry.async_update_device(device_id, **self.device_fields(device))

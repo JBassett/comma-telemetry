@@ -1,0 +1,30 @@
+[project]
+name = "comma-telemetry"
+version = "0.1.1"
+description = "Passive vehicle and openpilot telemetry from a comma device to Home Assistant"
+readme = "README.md"
+license = "MIT"
+# For development and tests. The agent itself runs on the comma's Python 3.12.
+requires-python = ">=3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "pytest",
+  "pytest-homeassistant-custom-component",
+  "jsonschema",
+  "cantools",
+  "ruff",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["agent", "."]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

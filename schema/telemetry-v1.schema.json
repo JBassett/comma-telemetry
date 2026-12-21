@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "comma-telemetry/telemetry-v1",
+  "title": "comma-telemetry wire format, version 1",
+  "description": "What the device agent posts to the Home Assistant webhook. One JSON object per POST.",
+  "type": "object",
+  "required": ["schema", "type", "ts", "agent", "device", "vehicle"],
+  "properties": {
+    "schema": { "const": 1 },
+    "type": { "enum": ["telemetry", "drive_summary"] },
+    "ts": { "type": "number", "description": "Unix time on the device, seconds. The device clock can be wrong right after boot." },
+    "agent": {
+      "type": "object",
+      "required": ["version"],
+      "properties": { "version": { "type": "string" } }
+    },
+    "device": {
+      "type": "object",
+      "description": "The comma device and the software on it. Every key is optional.",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string", "description": "openpilot device type, such as mici for a comma four" },
+        "fork": { "type": "string", "description": "owner/repo of the installed openpilot fork" },
+        "branch": { "type": "string" },
+        "commit": { "type": "string" },
+        "version": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "vehicle": {
+      "type": "object",
+      "description": "Every key is optional. Empty until openpilot has recognised the car.",
+      "properties": {
+        "fingerprint": { "type": "string" },
+        "brand": { "type": "string" },
+        "profile": { "type": "string" },
+        "name": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "fields": {
+      "type": "object",
+      "description": "Telemetry only. Current values keyed by field name. A field that is not current is left out, never sent stale. Field names and units are listed in custom_components/comma_telemetry/catalog.py.",
+      "propertyNames": { "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$" },
+      "additionalProperties": { "type": ["number", "string", "boolean"] }
+    },
+    "drive": {
+      "type": "object",
+      "description": "Drive summary only.",
+      "required": ["id", "start_ts", "end_ts", "duration_s", "distance_km", "engaged_s", "engaged_km", "disengagements"],
+      "properties": {
+        "id": { "type": "string", "description": "Unique per drive. Receivers use it to ignore repeats. Agent 0.1.0 used the start time, which can repeat after a reboot." },
+        "start_ts": { "type": "number" },
+        "end_ts": { "type": "number" },
+        "duration_s": { "type": "number", "minimum": 0 },
+        "distance_km": { "type": "number", "minimum": 0 },
+        "engaged_s": { "type": "number", "minimum": 0 },
+        "engaged_km": { "type": "number", "minimum": 0 },
+        "lat_active_s": { "type": "number", "minimum": 0 },
+        "long_active_s": { "type": "number", "minimum": 0 },
+        "disengagements": { "type": "integer", "minimum": 0 },
+        "steering_overrides": { "type": "integer", "minimum": 0 },
+        "max_speed_kph": { "type": "number", "minimum": 0 },
+        "energy_used_kwh": { "type": "number" },
+        "energy_source": { "enum": ["energy_remaining", "integrated_power"] },
+        "soc_start": { "type": "number" },
+        "soc_end": { "type": "number" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "telemetry" } } }, "then": { "required": ["fields"] } },
+    { "if": { "properties": { "type": { "const": "drive_summary" } } }, "then": { "required": ["drive"] } }
+  ]
+}

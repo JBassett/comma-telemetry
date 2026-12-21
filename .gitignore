@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+uv.lock
+.idea/
+
+# Never commit real webhook URLs or tokens.
+config.json
+agent/config.json
+agent/log/
+agent/outbox/
+*.local.json
+
+# Discovery output from the truck. It holds the truck's position, so it
+# stays out of git.
+reports/
+captures/
+*.csv
+*.csv.gz
+agent/state.json

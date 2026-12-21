@@ -1,0 +1,43 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Comma Telemetry",
+        "description": "Sets up a webhook that the telemetry agent on your comma device posts to. You install the agent on the device in the next step.",
+        "data": {
+          "name": "Name"
+        },
+        "data_description": {
+          "name": "Shown as the device name, for example the name of your truck."
+        }
+      }
+    },
+    "create_entry": {
+      "default": "Now install the agent on the comma and give it this URL:\n\n`{webhook_url}`\n\nTreat the URL like a password. Anyone who has it can post data to this integration. You can see it again under Configure."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Comma Telemetry options",
+        "description": "Agent webhook URL:\n\n`{webhook_url}`\n\nA Better Routeplanner export sends live data from Home Assistant to ABRP while the vehicle reports a state of charge.",
+        "data": {
+          "abrp_enabled": "Send live data to ABRP",
+          "abrp_token": "ABRP user token",
+          "abrp_api_key": "Iternio API key",
+          "abrp_car_model": "ABRP car model code",
+          "abrp_interval": "Seconds between ABRP updates"
+        },
+        "data_description": {
+          "abrp_token": "From the ABRP app: your vehicle, Live data, Generic.",
+          "abrp_api_key": "Identifies the sending application. Iternio issues these on request.",
+          "abrp_car_model": "Optional. A code from ABRP's car model list.",
+          "abrp_interval": "ABRP asks for one point every 5 seconds."
+        }
+      }
+    },
+    "error": {
+      "abrp_credentials": "ABRP export needs both the user token and the API key."
+    }
+  }
+}

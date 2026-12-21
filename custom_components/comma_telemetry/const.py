@@ -1,0 +1,24 @@
+"""Constants for the Comma Telemetry integration."""
+from __future__ import annotations
+
+DOMAIN = "comma_telemetry"
+
+# Version of the wire format this integration accepts.
+SCHEMA_VERSION = 1
+MAX_PAYLOAD_BYTES = 64 * 1024
+
+# The agent sends a heartbeat every 120 s while the car is asleep.
+ONLINE_TIMEOUT_S = 300
+
+CONF_ABRP_ENABLED = "abrp_enabled"
+CONF_ABRP_TOKEN = "abrp_token"
+CONF_ABRP_API_KEY = "abrp_api_key"
+CONF_ABRP_CAR_MODEL = "abrp_car_model"
+CONF_ABRP_INTERVAL = "abrp_interval"
+DEFAULT_ABRP_INTERVAL = 5
+
+DEVICE_MODELS = {
+    "mici": "comma four",
+    "tizi": "comma 3X",
+    "tici": "comma three",
+}
