@@ -25,6 +25,3 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # No brand icon yet. Remove this once
-          # custom_components/comma_telemetry/brand/icon.png exists.
-          ignore: brands
