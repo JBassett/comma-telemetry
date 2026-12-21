@@ -1,6 +1,7 @@
 {
   "domain": "comma_telemetry",
   "name": "Comma Telemetry",
+  "categories": ["vehicles_transport.cars_evs"],
   "codeowners": ["@JBassett"],
   "config_flow": true,
   "dependencies": ["webhook"],
