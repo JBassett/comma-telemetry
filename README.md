@@ -1,30 +1,273 @@
+<p align="center">
+  <img src="docs/images/logo.jpg" alt="comma-telemetry logo: a comma drawn as a glowing gauge" width="280">
+</p>
+
+<p align="center">
+  <a href="https://github.com/JBassett/comma-telemetry/actions/workflows/validate.yml"><img src="https://github.com/JBassett/comma-telemetry/actions/workflows/validate.yml/badge.svg" alt="Validate workflow status"></a>
+  <a href="https://github.com/JBassett/comma-telemetry/releases/latest"><img src="https://img.shields.io/github/v/release/JBassett/comma-telemetry" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/JBassett/comma-telemetry" alt="MIT licence"></a>
+</p>
+
 # comma-telemetry
 
-Vehicle and openpilot telemetry from a comma device to Home Assistant, read passively from the CAN bus. No OBD polling and no openpilot fork.
+comma-telemetry sends vehicle and openpilot data from a [comma](https://comma.ai) device to [Home Assistant](https://www.home-assistant.io). It reads what the car already broadcasts on the CAN bus, so you don't need an OBD dongle, PID polling or an openpilot fork.
 
-It has two parts:
+You get your car's battery, charging state, temperatures and tire pressures as Home Assistant sensors, along with its location, openpilot's state, drive statistics and the comma's own health. Home Assistant can also forward live data to [A Better Routeplanner](https://abetterrouteplanner.com) (ABRP) for route planning.
 
-- **Agent** (`agent/`): a small process on the comma. It listens to the CAN stream and state messages openpilot already publishes, decodes them, and posts JSON to Home Assistant.
-- **Integration** (`custom_components/comma_telemetry/`): a Home Assistant custom integration. It registers the webhook, creates the entities, keeps drive statistics, and can forward live data to A Better Routeplanner (ABRP).
+Vehicle-specific data needs a profile for your car. The Ford F-150 Lightning has one. Other cars openpilot supports get the fields openpilot itself provides. See [Supported vehicles](#supported-vehicles).
 
-Data flows one way, from the device to Home Assistant. Nothing here can send commands to the comma or the car.
+## Contents
+
+- [What you get](#what-you-get)
+- [How it works](#how-it-works)
+- [Safety and privacy](#safety-and-privacy)
+- [Status](#status)
+- [Requirements](#requirements)
+- [Supported vehicles](#supported-vehicles)
+- [Install](#install)
+- [Update](#update)
+- [ABRP export](#abrp-export)
+- [Stop or remove](#stop-or-remove)
+- [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
+
+## What you get
+
+The integration creates two devices in Home Assistant.
+
+**The vehicle**
+
+- Speed, gear, doors, seatbelt and cruise control
+- Location, as a device tracker
+- With a vehicle profile, such as the F-150 Lightning's:
+  - High-voltage battery: charge level, energy remaining, power, voltage, current and temperatures
+  - Charging: plugged in, charging, DC fast charging, charge status, charge target, time to full and charger power
+  - Ignition, odometer, estimated range, outside and cabin temperature, motor temperatures, 12 V battery and tire pressures
+
+**The comma**
+
+- openpilot state: onroad, engaged, lateral and longitudinal control, and experimental mode
+- Device health: CPU, temperature, memory, storage, fan, power draw, input voltage and network
+- **Online** and **Last seen**, which show whether the agent is reporting
+- The agent's own CPU use
+- With StarPilot, the fork's lifetime counters for drives, distance and control time
+
+**Drive statistics**
+
+For each drive you get distance, duration, energy used, efficiency, engaged share, disengagements and steering overrides. Home Assistant also keeps lifetime totals, so resetting the comma doesn't lose them.
+
+Entities appear the first time the agent reports each field. Values arrive in metric units, and Home Assistant converts them to your unit system. The full field list is in [`catalog.py`](custom_components/comma_telemetry/catalog.py).
+
+## How it works
+
+comma-telemetry has two parts:
+
+- **Agent** ([`agent/`](agent)): a small Python process on the comma. It listens to the CAN data and state messages that openpilot already publishes, decodes them, and posts JSON to Home Assistant over HTTPS.
+- **Integration** ([`custom_components/comma_telemetry/`](custom_components/comma_telemetry)): a Home Assistant custom integration. It registers a webhook for the agent, creates the entities, keeps drive statistics, and can forward live data to ABRP.
+
+```
+comma (in the car)                      Home Assistant                  ABRP
++-------------------------+             +------------------------+
+| openpilot (unchanged)   |             | Comma Telemetry        |
+|          |              |   HTTPS     |   webhook              |
+| comma-telemetry agent   | ----------> |   entities, statistics | ---> (optional)
++-------------------------+   push      +------------------------+
+```
+
+The agent sends only values that are current. Each drive summary is saved on the comma and retried until Home Assistant accepts it. See [`docs/design.md`](docs/design.md) for the design and its trade-offs, and [`schema/`](schema) for the wire format.
+
+## Safety and privacy
+
+- **Read-only.** The agent only subscribes to messages openpilot already publishes. It sends nothing on the CAN bus, publishes no openpilot messages, writes no openpilot settings and never opens the panda.
+- **One way.** Data flows from the comma to Home Assistant. Nothing in this project can send commands to the comma or the car.
+- **Separate from openpilot.** The agent lives in `/data/comma-telemetry`, outside `/data/openpilot`, so openpilot updates leave it alone. It runs at the lowest CPU and disk priority and reports its own CPU use, so you can watch its cost.
+- **Your data goes only to you.** The agent posts only to your Home Assistant webhook. Home Assistant sends data on to ABRP only if you turn that on. The data includes the car's GPS position.
+- **The webhook URL is a secret.** Anyone who has it can post data to the integration. Treat it like a password.
+
+If you have a driving problem, [stop the agent](#stop-or-remove) and check whether the problem persists before you report it to your fork's developers.
 
 ## Status
 
-This is a first scaffold. Know what has and has not been run:
+comma-telemetry is early software (version 0.1). It runs on the maintainer's setup: a 2023 F-150 Lightning (Standard Range) with a comma four running StarPilot. It hasn't run on any other setup yet.
 
 | Part | State |
 |---|---|
-| Agent logic (decode, profiles, drive stats, transport) | Unit tested off the device, including a cross-check of the CAN decoder against `cantools` |
-| Agent on a real comma | **Not run yet** |
-| Install, update and uninstall on the comma | Tested end to end in a sandbox, with stand-ins for openpilot and Home Assistant. **Not run on a device yet** |
-| Integration (config flow, webhook, entities, ABRP export) | Tested with Home Assistant's test harness (2026.2.3), not in a live instance |
-| Discovery tool on a real comma | Run three times on a comma four with StarPilot: truck off and charging, truck on, and the start of a drive |
-| F-150 Lightning signals | All 27 messages seen on a 2023 Standard Range truck. **Six signals compared with a second source**: speed, gear, pack voltage, outside temperature and both motor temperatures. The rest have believable values and are unchecked. See `docs/signals.md` |
+| Agent on a comma | Starts at boot on one comma four with StarPilot and posts to a live Home Assistant |
+| Integration | Runs in Home Assistant 2026.12.3. The automated tests use Home Assistant 2026.2.3 |
+| ABRP export | Sends live data from that Home Assistant instance |
+| Other openpilot versions | The agent supports both StarPilot's and upstream openpilot's package layouts. Only StarPilot has been run on a device |
+| F-150 Lightning signals | All 27 messages in the profile were seen on a 2023 Standard Range truck. **Six signals were compared with a second source:** speed, gear, pack voltage, outside temperature and both motor temperatures. The rest have plausible values and are unchecked. See [`docs/signals.md`](docs/signals.md) |
+| Other cars | Not tried yet |
 
-The first job is to confirm the signals on the truck. Do that before relying on any value.
+Until a signal is checked against a second source, compare its value with your car's display before you rely on it.
 
-## Check the signals on your truck first
+## Requirements
+
+- **A comma device with SSH access.** It's been tested on a comma four. See [comma's documentation](https://docs.comma.ai) for setting up SSH.
+- **openpilot or a fork.** It's been tested with StarPilot.
+- **Home Assistant 2026.2 or later.** The integration's icon needs 2026.3 or later.
+- **Home Assistant reachable from the internet over HTTPS**, for live data on the road. The agent posts from the comma's own data connection.
+- **A computer with `git`, `bash`, `ssh` and `tar`**, to install the agent.
+- **For ABRP:** your ABRP user token and an Iternio API key.
+
+The agent uses the Python and openpilot libraries already on the comma, so it installs no packages.
+
+## Supported vehicles
+
+| Vehicle | openpilot fingerprint | Checked on |
+|---|---|---|
+| Ford F-150 Lightning | `FORD_F_150_LIGHTNING_MK1` | A 2023 Standard Range truck. See [Status](#status) |
+
+Cars without a profile still report speed, gear, doors, seatbelt, cruise control, openpilot state, location and device health, because those values come from openpilot's own messages. This hasn't been tried on another car yet.
+
+To add your car, see [Add a vehicle](#add-a-vehicle).
+
+## Install
+
+Set up Home Assistant first. The agent needs the webhook URL that the integration creates.
+
+### 1. Install the integration
+
+Choose the method that matches your Home Assistant version.
+
+**Marketplace (Home Assistant 2026.11 and later)**
+
+1. Go to **Settings > Marketplace**.
+2. In the upper-right corner, select **Add from link**.
+3. Enter `JBassett/comma-telemetry`, and then select **Add**. Adding a repository by link needs a GitHub connection.
+4. Open **Comma Telemetry** in the list. Select **Install**, and then select **Install** again to confirm.
+5. If Marketplace says a restart is needed, restart Home Assistant.
+
+This button opens the repository in your Home Assistant. It works with both Marketplace and HACS:
+
+[![Open your Home Assistant instance and open this repository.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=JBassett&repository=comma-telemetry&category=integration)
+
+**HACS (before Home Assistant 2026.11)**
+
+1. In HACS, open the menu in the upper-right corner and choose **Custom repositories**.
+2. Add `https://github.com/JBassett/comma-telemetry` with the type **Integration**.
+3. Search HACS for **Comma Telemetry** and download it.
+4. Restart Home Assistant.
+
+**By hand**
+
+Copy `custom_components/comma_telemetry` into the `custom_components` folder of your Home Assistant configuration folder, the one that holds `configuration.yaml`. From a clone of this repository, the install script does this for you:
+
+```sh
+scripts/install-ha.sh /path/to/homeassistant/config        # a folder on this computer
+scripts/install-ha.sh root@homeassistant.local:/config     # or over SSH
+```
+
+Then restart Home Assistant.
+
+### 2. Add the integration
+
+1. Go to **Settings > Devices & services > Add integration** and choose **Comma Telemetry**. Marketplace may open this page for you after the install. The name you enter becomes the device name.
+2. Copy the webhook URL from the confirmation dialog. You can see it again under **Configure**.
+
+The agent posts to this URL from the car, so the URL must use your external Home Assistant address. If the dialog shows an internal address, keep the `/api/webhook/...` part and replace the host with your external one.
+
+### 3. Install the agent on the comma
+
+1. On your computer, clone this repository:
+
+   ```sh
+   git clone https://github.com/JBassett/comma-telemetry.git
+   cd comma-telemetry
+   ```
+
+2. Connect the comma to a network that can reach Home Assistant. Then run the deploy script with your comma's address and the webhook URL:
+
+   ```sh
+   scripts/deploy.sh comma@<comma-ip> 'https://<home-assistant>/api/webhook/<id>'
+   ```
+
+The script copies the agent to `/data/comma-telemetry` and writes its `config.json`. It then runs the agent for 12 seconds as a check, posts one message to Home Assistant, and prints what it found: the car, the profile, every field and the agent's CPU use.
+
+- **If the check passes,** the script adds one line to `/data/continue.sh` so the agent starts at boot, and then starts the agent.
+- **If the check fails,** the script stops. It adds no boot hook and starts nothing. The output explains why. The common causes are a URL that the comma can't reach from its current network, and a webhook ID that doesn't match the one the integration created.
+
+The script never touches `/data/openpilot`.
+
+### 4. Check the result
+
+Open the device under **Settings > Devices & services > Comma Telemetry**. Entities appear as the agent reports each field for the first time, so vehicle values show up once the car is awake.
+
+In the first few days, watch:
+
+- **Agent CPU usage**, while parked and while driving.
+- **Online** and **Last seen** during a drive. They show whether the comma's data connection reaches Home Assistant from the road.
+- The battery values next to another source, such as an OBD dongle, if you have one.
+
+## Update
+
+**Integration:** Marketplace or HACS shows when an update is available. After you update, restart Home Assistant.
+
+**Agent:** Pull the latest code, then run the deploy script without a URL. It keeps your `config.json`, runs the check, and restarts the agent.
+
+```sh
+git pull
+scripts/deploy.sh comma@<comma-ip>
+```
+
+If you reinstall openpilot through the setup screen or factory reset the comma, the boot hook is removed. Run the full deploy command from [step 3](#3-install-the-agent-on-the-comma) again.
+
+## ABRP export
+
+1. In Home Assistant, open the integration and choose **Configure**.
+2. Turn on **Send live data to ABRP**.
+3. Enter your ABRP user token and your Iternio API key.
+
+The export runs in Home Assistant, so Home Assistant must be reachable while you drive.
+
+If another device already sends live data to ABRP for this vehicle, turn that off first. Two senders on one token would feed ABRP two sets of readings.
+
+## Stop or remove
+
+On the comma:
+
+```sh
+touch /data/comma-telemetry/disabled      # stop, and stay stopped across reboots
+rm /data/comma-telemetry/disabled         # allow it to start at the next boot
+/data/comma-telemetry/uninstall.sh        # remove the boot hook and stop the agent
+```
+
+`uninstall.sh` leaves `/data/comma-telemetry` in place, so the config and logs survive. To remove everything, delete that folder after you run it.
+
+To remove the integration, delete it under **Settings > Devices & services > Comma Telemetry**.
+
+## Troubleshooting
+
+- **The integration doesn't appear or fails to load.** Look under **Settings > System > Logs** for `comma_telemetry`.
+- **No entities appear.** Run the check on the comma. It shows what the agent sees and whether Home Assistant accepts its message:
+
+  ```sh
+  ssh comma@<comma-ip> /data/comma-telemetry/tools/check.sh
+  ```
+
+- **The agent stopped starting at boot.** A reinstall of openpilot or a factory reset removes the boot hook. Run the deploy command again.
+- **The agent's log** is at `/data/comma-telemetry/log/agent.log` on the comma.
+
+To share details in a bug report, open the integration's menu and select **Download diagnostics**. The file leaves out the webhook ID, the ABRP credentials and the GPS position. Read it before you post it.
+
+## Contributing
+
+Contributions are welcome, especially profiles for more cars and checks of the F-150 Lightning signals against a second source.
+
+### Report a problem
+
+[Open an issue](https://github.com/JBassett/comma-telemetry/issues) and include:
+
+- Your car and model year
+- Your comma device, and your openpilot fork and version
+- Your Home Assistant version and the agent version
+- The diagnostics file, if the problem is in Home Assistant
+
+Don't post your webhook URL, ABRP token or API key. Don't post discovery reports or raw logs publicly, because they include the car's GPS position.
+
+### Check signals on your car
+
+The discovery tool shows which messages a profile needs, whether your car broadcasts them, and their decoded values. It only listens and runs at the lowest CPU priority.
 
 1. Copy the agent to the comma. This starts nothing and adds no boot hook.
 
@@ -32,7 +275,7 @@ The first job is to confirm the signals on the truck. Do that before relying on 
    scripts/deploy.sh comma@<comma-ip> --copy-only
    ```
 
-2. With the truck on, run the discovery tool on the comma.
+2. With the car on, run the discovery tool on the comma:
 
    ```sh
    ssh comma@<comma-ip>
@@ -40,15 +283,13 @@ The first job is to confirm the signals on the truck. Do that before relying on 
      --report /data/captures/on.json --raw /data/captures/on.csv.gz
    ```
 
-   It lists each message the profile needs, whether it is on the bus, and the decoded values. The tool creates the output folder if it is missing. `--raw` also logs the frames themselves, thinned to changes, so signals the profile does not list can be found afterwards.
+   The tool creates the output folder if it's missing. `--raw` also logs the frames themselves, thinned to changes, so you can look for signals that the profile doesn't list.
 
    If another tool is polling the car, such as an AutoPi, the output ends with the diagnostic replies it saw. Those are a second source for the same values.
 
-3. Compare the values with a second source, such as the AutoPi readings. `docs/signals.md` explains how and where to record the result.
-
-4. Repeat with the truck off and plugged in. This shows whether the bus stays awake while charging.
-
-5. Log a drive. Start the tool so that it keeps running when the SSH session drops, then drive:
+3. Compare the values with a second source. [`docs/signals.md`](docs/signals.md) explains how to do this and where to record the result.
+4. Repeat with the car off and plugged in. This shows whether the bus stays awake while charging.
+5. Log a drive. Start the tool so that it keeps running when the SSH session drops, and then drive:
 
    ```sh
    nohup /data/comma-telemetry/tools/discover.sh --seconds 900 \
@@ -56,91 +297,29 @@ The first job is to confirm the signals on the truck. Do that before relying on 
      > /data/captures/drive.txt 2>&1 &
    ```
 
-   The tool only listens, and it runs at the lowest CPU priority. It used about 20 % of one core while driving, before it learned to skip the panda's forwarded copies of each frame.
-
 The report and raw files hold everything the car broadcast, including its GPS position. Keep them private.
 
-## Install
+### Add a vehicle
 
-Do the Home Assistant half first. The agent needs the webhook URL it creates.
+1. Run the discovery tool on your car, as described in [Check signals on your car](#check-signals-on-your-car).
+2. Create `agent/profiles/<FINGERPRINT>.toml` and a DBC file with only the signals you need. `<FINGERPRINT>` is your car's openpilot fingerprint. Use the Lightning profile as an example.
+3. Map each signal to a field in [`catalog.py`](custom_components/comma_telemetry/catalog.py). If a field doesn't exist yet, add it to the catalog first.
+4. Run `uv run pytest`. The tests reject fields that aren't in the catalog.
+5. Open a pull request. Say how you checked each signal, the way `docs/signals.md` does for the Lightning.
 
-### 1. Home Assistant
+### Development
 
-1. Install the integration in one of two ways.
-
-   **With HACS.** In HACS, open the menu in the top right corner and choose **Custom repositories**. Add `https://github.com/JBassett/comma-telemetry` with the type **Integration**. Then search HACS for **Comma Telemetry** and download it.
-
-   **By hand.** Copy the integration into your Home Assistant configuration folder, the one that holds `configuration.yaml`:
-
-   ```sh
-   scripts/install-ha.sh /path/to/homeassistant/config        # a folder on this computer
-   scripts/install-ha.sh root@homeassistant.local:/config     # or over SSH
-   ```
-
-   Copying `custom_components/comma_telemetry` there by hand does the same.
-
-2. Restart Home Assistant.
-3. Go to **Settings > Devices & services > Add integration** and choose **Comma Telemetry**. The name you give it becomes the device name.
-4. Copy the webhook URL from the confirmation dialog. You can see it again under **Configure**.
-
-The car posts to this URL from the road, so its host must be your external Home Assistant address. If the dialog shows an internal address, keep the `/api/webhook/...` part and swap in the external host. Treat the URL like a password.
-
-If the integration does not appear or fails to load, look under **Settings > System > Logs** for `comma_telemetry`. It has been tested against Home Assistant 2026.2.3 only.
-
-### 2. Agent on the comma
-
-Run this from the repository on your computer, with the comma on a network that can reach Home Assistant:
+You need Python 3.13 and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-scripts/deploy.sh comma@<comma-ip> 'https://<home-assistant>/api/webhook/<id>'
+uv sync
+uv run pytest
+uv run ruff check .
 ```
 
-It copies the agent to `/data/comma-telemetry` and writes `config.json`. Then it runs the agent for 12 seconds as a check and prints what it found: the car, the profile, every field, and its own CPU use. It posts one message to Home Assistant.
+The agent tests need no comma and no openpilot. They run the agent loop against a fake message bus. On the comma, the agent runs on the device's own Python 3.12, so keep agent code compatible with it.
 
-- **Check passed:** it adds one line to `/data/continue.sh`, so the agent starts at boot, and starts it now.
-- **Check failed:** it stops there. No boot hook, nothing started. The output says why. The common causes are a URL the comma cannot reach from its current network, and a webhook ID that is not the one the integration created.
-
-It never touches `/data/openpilot`, so openpilot updates leave it alone.
-
-You can run the check on its own at any time:
-
-```sh
-ssh comma@<comma-ip> /data/comma-telemetry/tools/check.sh
-```
-
-If you reinstall openpilot through the setup screen or factory reset the device, the boot hook is gone. Run the deploy command again.
-
-### 3. Look at the result
-
-Open the device under **Settings > Devices & services > Comma Telemetry**. Entities appear as the agent reports each field for the first time, so vehicle values show up once the truck is awake.
-
-Worth watching in the first days:
-
-- **Agent CPU usage**, parked and driving.
-- **Online** and **Last seen** during a drive. They show whether the comma's data connection reaches Home Assistant from the road.
-- The battery values next to another source, such as an OBD dongle, while you still have one.
-
-### ABRP export
-
-In Home Assistant, open the integration, choose **Configure**, and turn on **Send live data to ABRP**. You need your ABRP user token and an Iternio API key.
-
-The export runs in Home Assistant, so it needs your Home Assistant instance to be reachable while you drive.
-
-If another device already sends live data to ABRP for this vehicle, turn that off first. Two senders on one token would feed ABRP two sets of readings.
-
-## Stop or remove the agent
-
-On the comma:
-
-```sh
-touch /data/comma-telemetry/disabled      # stop, and stay stopped across reboots
-rm /data/comma-telemetry/disabled         # allow it to start at the next boot
-/data/comma-telemetry/uninstall.sh        # remove the boot hook and stop
-```
-
-Disable the agent before you report a driving problem to your fork's developers.
-
-## Repository layout
+### Repository layout
 
 ```
 agent/
@@ -158,36 +337,12 @@ docs/                       design notes and the signal map
 tests/                      agent tests and integration tests
 ```
 
-## Development
-
-Requires Python 3.13 and [uv](https://docs.astral.sh/uv/).
-
-```sh
-uv sync
-uv run pytest
-uv run ruff check .
-```
-
-The agent tests need no comma and no openpilot. They run the agent loop against a fake message bus.
-
-## Add a vehicle
-
-1. Create `agent/profiles/<FINGERPRINT>.toml` and a DBC with only the signals you need.
-2. Map each signal to a field from `custom_components/comma_telemetry/catalog.py`. Add new fields to the catalog first.
-3. Run `uv run pytest`. The tests reject fields that are not in the catalog.
-
-Cars without a profile still report speed, gear, doors, cruise state, engagement, location and device health, because those come from openpilot's own messages.
-
-## Secrets
-
-Keep webhook URLs, ABRP tokens and API keys out of the repository. `config.json` is in `.gitignore`. Treat the webhook URL like a password: anyone who has it can post data to the integration.
-
 ## Credits
 
-The Lightning signal definitions come from [opendbc](https://github.com/commaai/opendbc) and from opendbc pull request 4108. opendbc's MIT licence is in `agent/profiles/dbc/LICENSE.opendbc`.
+The Lightning signal definitions come from [opendbc](https://github.com/commaai/opendbc) and from [opendbc pull request 4108](https://github.com/commaai/opendbc/pull/4108). opendbc's MIT licence is in [`agent/profiles/dbc/LICENSE.opendbc`](agent/profiles/dbc/LICENSE.opendbc).
 
 ## Licence
 
-MIT. See `LICENSE`.
+MIT. See [`LICENSE`](LICENSE).
 
 Not affiliated with comma.ai, Ford, Home Assistant or Iternio.

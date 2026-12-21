@@ -80,7 +80,7 @@ Trade-off to revisit: with ABRP sent from Home Assistant, live ABRP data stops i
 5. **Statistics.** Review drive summaries and totals against real drives.
 6. **Generalize.** Second vehicle, other forks, HACS, CI with hassfest.
 
-The code for phases 2 to 5 exists as a first version. None of it has run on a device or in a live Home Assistant yet.
+The code for phases 2 to 5 exists as a first version. The agent starts at boot on the truck's comma and posts to a live Home Assistant (2026.12.3), which sends live data to ABRP. For phase 6, the repository has the `hacs.json` and brand icons that HACS and Marketplace look for, and CI runs hassfest and the HACS checks.
 
 ## Answered so far
 
