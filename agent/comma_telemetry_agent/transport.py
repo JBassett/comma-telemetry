@@ -33,12 +33,14 @@ def _requests_session():
 
 
 class Sender(threading.Thread):
-    def __init__(self, url: str, outbox_dir: str | Path, session_factory=None) -> None:
+    def __init__(self, url: str, outbox_dir: str | Path, session_factory=None, on_reply=None) -> None:
         super().__init__(name="telemetry-sender", daemon=True)
         self._url = url
         self._outbox = Path(outbox_dir)
         self._outbox.mkdir(parents=True, exist_ok=True)
         self._session_factory = session_factory or _requests_session
+        # Called on the sender thread with each JSON object Home Assistant answers with.
+        self._on_reply = on_reply
         self._session = None
         self._latest: dict | None = None
         self._lock = threading.Lock()
@@ -112,9 +114,20 @@ class Sender(threading.Thread):
         if ok:
             self.last_success = time.time()
             self.failures = 0
+            self._read_reply(response)
         else:
             self.failures += 1
         return ok
+
+    def _read_reply(self, response) -> None:
+        if self._on_reply is None:
+            return
+        try:
+            reply = response.json()
+        except ValueError:                # Home Assistant answers unknown webhooks with an empty body
+            return
+        if isinstance(reply, dict):
+            self._on_reply(reply)
 
     def _get_session(self):
         if self._session is None:

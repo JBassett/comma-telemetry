@@ -32,6 +32,7 @@ comma (in the car)                         Home Assistant                     AB
 - Carries its own DBC decoder, checked against `cantools` in the tests, so it does not depend on opendbc's parser API.
 - Samples the CAN stream instead of parsing every frame, because walking every frame in Python costs too much CPU. See `canreader.py`.
 - Runs at nice 19 and never blocks on the network: a sender thread posts, and the main loop only hands it the newest snapshot.
+- Updates itself when Home Assistant asks for a newer release. See [Agent updates](#agent-updates).
 
 ### Wire format
 
@@ -41,6 +42,25 @@ One JSON object per POST. See `schema/telemetry-v1.schema.json`.
 - `drive_summary`: one per drive, written to disk on the device and retried until Home Assistant accepts it. Home Assistant ignores repeats by drive ID.
 
 Field names and units are defined once, in `custom_components/comma_telemetry/catalog.py`.
+
+Home Assistant answers an accepted message with `{"ok": true}`. While an update of the agent is requested, the reply also names the version. See `schema/reply-v1.schema.json`.
+
+### Agent updates
+
+The integration and the agent share a version number, so the integration offers the agent release that matches itself. Nothing polls GitHub for new versions.
+
+1. The user selects **Install**. The integration stores a request with an ID and puts it in every reply until it's settled.
+2. The agent accepts only a version number that is higher than its own. It waits until openpilot reports that it's offroad. By then the last drive summary is in the outbox.
+3. The agent downloads the source archive of that tag from this repository and unpacks its `agent/` folder into `releases/<version>`. It then runs the new version's `--check` with the device's own config. The check posts one message, so it also proves that the new version can reach Home Assistant.
+4. The agent writes the `trial` file, points the `current` link at the new version and exits. `run.sh` starts what `current` points to.
+5. The first post that Home Assistant accepts ends the trial. The agent deletes the `trial` file and the older releases.
+6. If the new version exits during the trial, `run.sh` points `current` back. It does the same at boot if the `trial` file is still there, which covers a version that hangs. The version that comes back reports the failure.
+
+The version installed by `deploy.sh` is never changed by an update, so there is always one to fall back to. Running `deploy.sh` again removes `current` and `releases/`.
+
+The integration settles the request when the agent reports the requested version or a failure with the request's ID.
+
+What this trusts: GitHub, and whoever can publish releases in this repository. The integration already comes from there, and so does the agent when it's deployed by hand. Someone who controls Home Assistant, or the connection to it, can make the comma install a newer published release, but not other code and not an older version. Releases aren't signed.
 
 ### Integration
 
@@ -57,7 +77,8 @@ Field names and units are defined once, in `custom_components/comma_telemetry/ca
 |---|---|---|
 | Where code runs on the device | Sidecar outside `/data/openpilot` | Survives openpilot updates with no fork |
 | Transport | HTTPS push to a Home Assistant webhook | Works from LTE through the existing external URL. No broker to expose |
-| Direction | Device to Home Assistant only | A driving-assist device should not take commands from a home automation system |
+| Direction | Device to Home Assistant, with one exception: a request to update the agent to a newer published release | A driving-assist device should not take commands from a home automation system. Updating over SSH needs a computer on the comma's network, so agents would fall behind the integration |
+| Where an update comes from | The agent downloads it from GitHub. Home Assistant only names the version | Home Assistant never gets to supply code that runs on the comma |
 | Where CAN is decoded | On the device | Raw CAN is far too much data to ship |
 | Where ABRP is sent from | Home Assistant | One outbound connection from the car, and tokens stay in Home Assistant |
 | Charging detection | Inferred: parked with current into the pack | The charger status codes are not understood yet |

@@ -11,13 +11,14 @@
 #       hook and start the agent. Otherwise stop and change nothing else.
 #
 #   scripts/deploy.sh comma@192.168.1.50
-#       Update the code of an installed agent and keep its config.json.
+#       Update the code of an installed agent and keep its config.json. This
+#       also replaces a version that was installed from Home Assistant.
 #
 # Put --skip-check before the URL to install without the check.
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
-  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
   exit 1
 fi
 TARGET="$1"

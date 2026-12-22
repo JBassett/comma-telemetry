@@ -33,7 +33,11 @@ fi
 mkdir -p "$DEST"
 if [ "$SRC" != "$DEST" ]; then
   cp -r "$SRC/comma_telemetry_agent" "$SRC/profiles" "$SRC/tools" "$DEST/"
+  # Remove first: writing into run.sh would change the script under a running loop.
+  rm -f "$DEST/run.sh"
   cp "$SRC/run.sh" "$SRC/install.sh" "$SRC/uninstall.sh" "$SRC/config.example.json" "$DEST/"
+  # This version takes the place of one installed from Home Assistant.
+  rm -f "$DEST/current" "$DEST/trial" "$DEST/update.json"
 fi
 chmod +x "$DEST/run.sh" "$DEST/install.sh" "$DEST/uninstall.sh" "$DEST/tools/discover.sh" "$DEST/tools/check.sh"
 
@@ -67,15 +71,18 @@ else
 fi
 
 rm -f "$DEST/disabled"
-# Stop a running copy so the restart loop picks up the new code.
+# Stop the restart loop first, so that the new run.sh takes over and not the
+# copy in memory. Then stop the agent.
+pkill -f "$DEST/run.sh" 2>/dev/null || true
 pkill -f "python3 -m comma_telemetry_agent" 2>/dev/null || true
 for _ in $(seq 1 10); do
   pgrep -f "python3 -m comma_telemetry_agent" >/dev/null 2>&1 || break
   sleep 0.5
 done
-# Start detached, so the agent outlives this SSH session. If a restart loop
-# from an earlier install is still running, this is a no-op and that loop
-# starts the new code within 15 seconds.
+# The old loop may have been in its 15 second pause, which holds the lock.
+flock -w 20 /tmp/comma-telemetry.lock true || true
+[ -e "$DEST/current" ] || rm -rf "$DEST/releases"
+# Start detached, so the agent outlives this SSH session.
 if command -v setsid >/dev/null 2>&1; then
   (setsid "$DEST/run.sh" >/dev/null 2>&1 </dev/null &)
 else

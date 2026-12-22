@@ -101,6 +101,7 @@ class Agent:
         read_param=None,
         read_car_identity=None,
         state_path: str | Path | None = None,
+        updater=None,
         monotonic=time.monotonic,
         wall=time.time,
         process_time=time.process_time,
@@ -112,6 +113,7 @@ class Agent:
         self._params = params
         self._read_param = read_param or (lambda _params, _key: None)
         self._read_car_identity = read_car_identity or (lambda _params: (None, None))
+        self._updater = updater
         self._monotonic = monotonic
         self._wall = wall
         self._process_time = process_time
@@ -316,11 +318,19 @@ class Agent:
         if summary is not None:
             self._sender.enqueue_durable(payload.drive_summary(wall, self.device, self.vehicle, summary))
 
+        about_agent: dict = {}
+        if self._updater is not None:
+            # Parked means openpilot says so right now. By then the drive that just
+            # ended is in the outbox, so a restart loses nothing.
+            self._updater.step(parked=fields.get("openpilot.onroad") is False)
+            about_agent = self._updater.report()
+
         prompt = {key: fields.get(key) for key in PROMPT_KEYS}
+        prompt["agent.update"] = about_agent.get("update")
         changed = prompt != self._last_prompt
         due = self._last_sent is None or now - self._last_sent >= self._interval(fields, now)
         if due or changed:
-            self._sender.submit_latest(payload.telemetry(wall, self.device, self.vehicle, fields))
+            self._sender.submit_latest(payload.telemetry(wall, self.device, self.vehicle, fields, about_agent))
             self._last_sent = now
             self._last_prompt = prompt
 

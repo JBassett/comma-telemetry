@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "comma-telemetry/reply-v1",
+  "title": "comma-telemetry webhook reply, version 1",
+  "description": "What Home Assistant answers when it accepts a message. A version number is the only thing it can ask of the comma.",
+  "type": "object",
+  "required": ["ok"],
+  "properties": {
+    "ok": { "const": true },
+    "update": {
+      "type": "object",
+      "description": "There while an update of the agent is requested. The agent downloads this release from the project's GitHub repository itself, and ignores the request unless the release is newer than the one it runs.",
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "type": "string", "description": "One per request. The agent repeats it when it reports how the request is going." },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

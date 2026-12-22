@@ -140,7 +140,9 @@ def run_check(
             "they will appear when the car wakes."
         )
     if url:
-        result.post = post_once(url, message, session_factory)
+        # Marked, because this version may be one that is only being tried out.
+        marked = {**message, "agent": {**message["agent"], "check": True}}
+        result.post = post_once(url, marked, session_factory)
     else:
         result.notes.append("No webhook URL, so nothing was posted.")
     return result

@@ -12,7 +12,23 @@
     "agent": {
       "type": "object",
       "required": ["version"],
-      "properties": { "version": { "type": "string" } }
+      "properties": {
+        "version": { "type": "string" },
+        "check": { "const": true, "description": "The message comes from the agent's check, not from the installed agent. The version can be one that is only being tried out." },
+        "can_update": { "type": "boolean", "description": "Whether this agent installs updates that Home Assistant asks for. Agents up to 0.1.2 leave it out and cannot." },
+        "update": {
+          "type": "object",
+          "description": "How the newest update request is going. See reply-v1.schema.json.",
+          "required": ["id", "version", "state"],
+          "properties": {
+            "id": { "type": "string" },
+            "version": { "type": "string" },
+            "state": { "enum": ["waiting", "installing", "failed"], "description": "waiting: until openpilot is offroad" },
+            "error": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      }
     },
     "device": {
       "type": "object",

@@ -10,6 +10,8 @@ MAX_PAYLOAD_BYTES = 64 * 1024
 # The agent sends a heartbeat every 120 s while the car is asleep.
 ONLINE_TIMEOUT_S = 300
 
+RELEASE_URL = "https://github.com/JBassett/comma-telemetry/releases/tag/v{version}"
+
 CONF_ABRP_ENABLED = "abrp_enabled"
 CONF_ABRP_TOKEN = "abrp_token"
 CONF_ABRP_API_KEY = "abrp_api_key"

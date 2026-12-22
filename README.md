@@ -50,6 +50,7 @@ The integration creates two devices in Home Assistant.
 - Device health: CPU, temperature, memory, storage, fan, power draw, input voltage and network
 - **Online** and **Last seen**, which show whether the agent is reporting
 - The agent's own CPU use
+- **Agent**, an update entity that shows when a newer agent is available and installs it
 - With StarPilot, the fork's lifetime counters for drives, distance and control time
 
 **Drive statistics**
@@ -79,9 +80,9 @@ The agent sends only values that are current. Each drive summary is saved on the
 ## Safety and privacy
 
 - **Read-only.** The agent only subscribes to messages openpilot already publishes. It sends nothing on the CAN bus, publishes no openpilot messages, writes no openpilot settings and never opens the panda.
-- **One way.** Data flows from the comma to Home Assistant. Nothing in this project can send commands to the comma or the car.
+- **One request from Home Assistant, and only when you make it.** Data flows from the comma to Home Assistant. The one thing Home Assistant can ask of the comma is to update the agent. It sends a version number, never code. The agent downloads that release from this repository on GitHub, and only if it's newer than the one running. To turn this off, see [Update](#update). Nothing in this project can send commands to the car.
 - **Separate from openpilot.** The agent lives in `/data/comma-telemetry`, outside `/data/openpilot`, so openpilot updates leave it alone. It runs at the lowest CPU and disk priority and reports its own CPU use, so you can watch its cost.
-- **Your data goes only to you.** The agent posts only to your Home Assistant webhook. Home Assistant sends data on to ABRP only if you turn that on. The data includes the car's GPS position.
+- **Your data goes only to you.** The agent posts only to your Home Assistant webhook. Its only other connection is to GitHub, to download an update you asked for. Home Assistant sends data on to ABRP only if you turn that on. The data includes the car's GPS position.
 - **The webhook URL is a secret.** Anyone who has it can post data to the integration. Treat it like a password.
 
 If you have a driving problem, [stop the agent](#stop-or-remove) and check whether the problem persists before you report it to your fork's developers.
@@ -95,6 +96,7 @@ comma-telemetry is early software (version 0.1). It runs on the maintainer's set
 | Agent on a comma | Starts at boot on one comma four with StarPilot and posts to a live Home Assistant |
 | Integration | Runs in Home Assistant 2026.12.3. The automated tests use Home Assistant 2026.2.3 |
 | ABRP export | Sends live data from that Home Assistant instance |
+| Agent updates from Home Assistant | Covered by automated tests, and the install and rollback scripts were run in a container. Not run on a comma yet |
 | Other openpilot versions | The agent supports both StarPilot's and upstream openpilot's package layouts. Only StarPilot has been run on a device |
 | F-150 Lightning signals | All 27 messages in the profile were seen on a 2023 Standard Range truck. **Six signals were compared with a second source:** speed, gear, pack voltage, outside temperature and both motor temperatures. The rest have plausible values and are unchecked. See [`docs/signals.md`](docs/signals.md) |
 | Other cars | Not tried yet |
@@ -203,12 +205,27 @@ In the first few days, watch:
 
 **Integration:** Marketplace or HACS shows when an update is available. After you update, restart Home Assistant.
 
-**Agent:** Pull the latest code, then run the deploy script without a URL. It keeps your `config.json`, runs the check, and restarts the agent.
+**Agent:** The integration and the agent are released together. After you update the integration, the **Agent** update entity on the comma's device page offers the matching agent version. Select **Install**.
+
+The agent then does the following:
+
+1. It picks up the request the next time it reports. That takes up to two minutes while the car is parked. If the comma is off, the request waits until the comma is on again.
+2. It waits until openpilot is offroad.
+3. It downloads the release from GitHub and runs the same check as the deploy script.
+4. If the check passes, it switches to the new version and restarts.
+
+If the check fails, the agent keeps running the version it has. If the new version stops before it reaches Home Assistant, the comma goes back to the previous version. In both cases, the update entity shows the reason.
+
+**Agent, from a computer:** Agents up to version 0.1.2 can't update themselves, so update those once with the deploy script. You can also use it at any time to install the code you have checked out. Run it without a URL. It keeps your `config.json`, runs the check, and restarts the agent.
 
 ```sh
 git pull
 scripts/deploy.sh comma@<comma-ip>
 ```
+
+An update from Home Assistant uses only the profiles in that release. If you added your own profile on the comma, update with the deploy script instead.
+
+To stop Home Assistant from updating the agent, add `"allow_updates": false` to `/data/comma-telemetry/config.json` on the comma, and then restart the comma. If you later run the deploy script with a URL, it writes a new `config.json`, so add the setting again.
 
 If you reinstall openpilot through the setup screen or factory reset the comma, the boot hook is removed. Run the full deploy command from [step 3](#3-install-the-agent-on-the-comma) again.
 
@@ -246,6 +263,7 @@ To remove the integration, delete it under **Settings > Devices & services > Com
   ```
 
 - **The agent stopped starting at boot.** A reinstall of openpilot or a factory reset removes the boot hook. Run the deploy command again.
+- **An agent update doesn't finish.** Open the **Agent** update entity. It shows what the update is waiting for, or why the last attempt failed. The agent's log has the details.
 - **The agent's log** is at `/data/comma-telemetry/log/agent.log` on the comma.
 
 To share details in a bug report, open the integration's menu and select **Download diagnostics**. The file leaves out the webhook ID, the ABRP credentials and the GPS position. Read it before you post it.
@@ -318,6 +336,15 @@ uv run ruff check .
 ```
 
 The agent tests need no comma and no openpilot. They run the agent loop against a fake message bus. On the comma, the agent runs on the device's own Python 3.12, so keep agent code compatible with it.
+
+### Release
+
+The integration offers the agent release that has its own version number, so both need the same version and a matching tag.
+
+1. Set the new version in `manifest.json`, `pyproject.toml` and `agent/comma_telemetry_agent/__init__.py`. A test checks that they match.
+2. Publish a GitHub release with the tag `v<version>`, for example `v1.2.3`. The agent downloads the source archive of that tag.
+
+An update from Home Assistant doesn't replace `run.sh` in `/data/comma-telemetry`. If a release needs a change to that script, say in the release notes that the agent has to be updated with the deploy script.
 
 ### Repository layout
 

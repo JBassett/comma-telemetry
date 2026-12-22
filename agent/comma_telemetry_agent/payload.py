@@ -27,19 +27,19 @@ def clean_fields(fields: dict) -> dict:
     return cleaned
 
 
-def _envelope(kind: str, ts: float, device: dict, vehicle: dict) -> dict:
+def _envelope(kind: str, ts: float, device: dict, vehicle: dict, agent: dict | None = None) -> dict:
     return {
         "schema": SCHEMA_VERSION,
         "type": kind,
         "ts": round(ts, 3),
-        "agent": {"version": __version__},
+        "agent": {"version": __version__, **(agent or {})},
         "device": {k: v for k, v in device.items() if v is not None},
         "vehicle": {k: v for k, v in vehicle.items() if v is not None},
     }
 
 
-def telemetry(ts: float, device: dict, vehicle: dict, fields: dict) -> dict:
-    message = _envelope("telemetry", ts, device, vehicle)
+def telemetry(ts: float, device: dict, vehicle: dict, fields: dict, agent: dict | None = None) -> dict:
+    message = _envelope("telemetry", ts, device, vehicle, agent)
     message["fields"] = clean_fields(fields)
     return message
 

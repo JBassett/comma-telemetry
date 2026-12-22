@@ -1,8 +1,9 @@
 """Comma Telemetry: vehicle and openpilot data pushed from a comma device.
 
 The device runs a small agent (see agent/ in the repository) that posts JSON
-to a webhook this integration registers. Data only flows from the device to
-Home Assistant. Nothing here can send commands to the device or the car.
+to a webhook this integration registers. The reply to a post can ask the agent
+to update itself to a published release, when the user requests that. Nothing
+else goes to the device, and nothing at all to the car.
 """
 from __future__ import annotations
 
@@ -10,17 +11,20 @@ from homeassistant.components import webhook
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_WEBHOOK_ID, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN
 from .hub import TelemetryHub
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.DEVICE_TRACKER, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.DEVICE_TRACKER, Platform.SENSOR, Platform.UPDATE]
 
 type CommaTelemetryConfigEntry = ConfigEntry[TelemetryHub]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: CommaTelemetryConfigEntry) -> bool:
     hub = TelemetryHub(hass, entry)
+    # The agent and the integration are released together, under one version.
+    hub.release = str((await async_get_integration(hass, DOMAIN)).version)
     await hub.async_load()
     entry.runtime_data = hub
 

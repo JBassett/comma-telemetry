@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from datetime import datetime
 from typing import Any
 
 from aiohttp import web
+from awesomeversion import AwesomeVersion, AwesomeVersionException
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -37,6 +39,7 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_VERSION = 1
 MAX_DRIVE_IDS = 100
 MAX_UNKNOWN_KEYS = 100
+MAX_STATUS_LENGTH = 200
 
 TOTAL_KEYS = (
     "drives",
@@ -53,6 +56,13 @@ _DRIVE_REQUIRED = ("duration_s", "distance_km", "engaged_s", "engaged_km", "dise
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_newer(version: str, than: str) -> bool:
+    try:
+        return AwesomeVersion(version) > than
+    except AwesomeVersionException:
+        return version != than
 
 
 def _valid(spec: FieldSpec, value: Any) -> bool:
@@ -73,6 +83,14 @@ class TelemetryHub:
         self.device_info: dict[str, Any] = {}
         self.vehicle_info: dict[str, Any] = {}
         self.agent_version: str | None = None
+        # Whether that agent installs updates requested here. Agents up to 0.1.2 do not.
+        self.agent_can_update = False
+        # What the agent last said about an update: id, version, state and maybe error.
+        self.agent_update: dict[str, str] = {}
+        # The update the user asked for, until the agent runs it or reports a failure.
+        self.update_request: dict[str, str] | None = None
+        # The version of this integration, and so of the agent that belongs with it.
+        self.release: str | None = None
         self.last_seen: datetime | None = None
         self.online = False
         self.last_drive: dict[str, Any] | None = None
@@ -117,6 +135,16 @@ class TelemetryHub:
         self.last_drive = last_drive if isinstance(last_drive, dict) else None
         self.device_info = data.get("device_info", {}) or {}
         self.vehicle_info = data.get("vehicle_info", {}) or {}
+        # The comma is usually off when Home Assistant restarts after an update, so
+        # what the agent runs has to be known without hearing from it.
+        agent = data.get("agent")
+        if isinstance(agent, dict) and isinstance(agent.get("version"), str):
+            self.agent_version = agent["version"]
+            self.agent_can_update = agent.get("can_update") is True
+        request = data.get("update_request")
+        # A request for another version is out of date: this integration has been updated since.
+        if isinstance(request, dict) and request.get("version") == self.release and request.get("id"):
+            self.update_request = {"id": str(request["id"]), "version": request["version"]}
 
     @callback
     def _data_to_save(self) -> dict[str, Any]:
@@ -128,6 +156,8 @@ class TelemetryHub:
             "last_drive": self.last_drive,
             "device_info": self.device_info,
             "vehicle_info": self.vehicle_info,
+            "agent": {"version": self.agent_version, "can_update": self.agent_can_update},
+            "update_request": self.update_request,
         }
 
     async def async_remove_store(self) -> None:
@@ -170,7 +200,10 @@ class TelemetryHub:
             await self._async_handle_drive(drive)
         else:
             return web.json_response({"error": "unknown type"}, status=400)
-        return web.json_response({"ok": True})
+        reply: dict[str, Any] = {"ok": True}
+        if self.update_request is not None:
+            reply["update"] = self.update_request
+        return web.json_response(reply)
 
     @callback
     def _seen(self, message: dict[str, Any]) -> None:
@@ -180,10 +213,6 @@ class TelemetryHub:
         if self._offline_timer is not None:
             self._offline_timer()
         self._offline_timer = async_call_later(self.hass, ONLINE_TIMEOUT_S, self._went_offline)
-
-        agent = message.get("agent")
-        if isinstance(agent, dict) and isinstance(agent.get("version"), str):
-            self.agent_version = agent["version"]
 
         changed = False
         for attr, key in (("device_info", "device"), ("vehicle_info", "vehicle")):
@@ -195,9 +224,52 @@ class TelemetryHub:
                     changed = True
         if changed:
             self._update_device_registry()
+        # Drive summaries wait on the comma until they are accepted, so one can come from
+        # an agent that has been replaced since.
+        agent = message.get("agent")
+        if message.get("type") == "telemetry" and isinstance(agent, dict) and self._note_agent(agent):
+            changed = True
+        if changed:
             self._store.async_delay_save(self._data_to_save, 10)
         if changed or not was_online:
             async_dispatcher_send(self.hass, self.signal_status)
+
+    @callback
+    def _note_agent(self, agent: dict[str, Any]) -> bool:
+        """Take in what the agent says about itself. Returns True if anything changed."""
+        # A check can run a version that is only being tried out.
+        if not isinstance(agent.get("version"), str) or agent.get("check") is True:
+            return False
+        before = (self.agent_version, self.agent_can_update, self.agent_update, self.update_request)
+
+        self.agent_version = agent["version"]
+        self.agent_can_update = agent.get("can_update") is True
+        update = agent.get("update")
+        self.agent_update = {
+            key: update[key][:MAX_STATUS_LENGTH]
+            for key in ("id", "version", "state", "error")
+            if isinstance(update, dict) and isinstance(update.get(key), str)
+        }
+
+        request = self.update_request
+        if request is not None:
+            failed = self.agent_update.get("state") == "failed" and self.agent_update.get("id") == request["id"]
+            if failed:
+                _LOGGER.warning(
+                    "The comma did not update its agent to %s: %s",
+                    request["version"],
+                    self.agent_update.get("error", "no reason given"),
+                )
+            if failed or not self.agent_can_update or not _is_newer(request["version"], self.agent_version):
+                self.update_request = None
+        return before != (self.agent_version, self.agent_can_update, self.agent_update, self.update_request)
+
+    async def async_request_agent_update(self) -> None:
+        """Ask for the agent that belongs with this integration, in the reply to its next post."""
+        assert self.release is not None
+        self.update_request = {"id": uuid.uuid4().hex, "version": self.release}
+        await self._store.async_save(self._data_to_save())
+        async_dispatcher_send(self.hass, self.signal_status)
 
     @callback
     def _went_offline(self, _now: datetime) -> None:

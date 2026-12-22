@@ -28,6 +28,8 @@ class Config:
     profile: str | None = None
     # Read the fork's own lifetime counters when it has them.
     fork_stats: bool = True
+    # Let Home Assistant ask for a newer release of the agent. See update.py.
+    allow_updates: bool = True
 
 
 def load_config(path: str | Path) -> Config:

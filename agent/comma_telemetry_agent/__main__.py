@@ -20,15 +20,22 @@ from .agent import Agent
 from .check import Recorder, format_result, run_check
 from .config import Config, ConfigError, load_config
 from .transport import Sender
+from .update import RUNNER_ENV, Updater
 
 log = logging.getLogger("comma_telemetry_agent")
 
 IMPORT_RETRY_S = 15.0
 
 
+def code_dir() -> Path:
+    """The version that is running: the agent's folder, or one in releases/."""
+    return Path(__file__).resolve().parent.parent
+
+
 def base_dir() -> Path:
+    """The agent's folder, which holds config.json, the log and the outbox."""
     override = os.environ.get("COMMA_TELEMETRY_HOME")
-    return Path(override) if override else Path(__file__).resolve().parent.parent
+    return Path(override) if override else code_dir()
 
 
 def setup_logging(base: Path) -> None:
@@ -74,7 +81,7 @@ def check_main(base: Path, args: argparse.Namespace) -> int:
     recorder = Recorder()
     agent = Agent(
         config=config,
-        profiles_dir=base / "profiles",
+        profiles_dir=code_dir() / "profiles",
         messaging=messaging,
         available_services=services,
         sender=recorder,
@@ -147,12 +154,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             time.sleep(IMPORT_RETRY_S)
 
-    sender = Sender(config.webhook_url, base / "outbox")
+    updater = Updater(base, code_dir(), enabled=config.allow_updates and os.environ.get(RUNNER_ENV) == "1")
+    sender = Sender(config.webhook_url, base / "outbox", on_reply=updater.handle_reply)
     sender.start()
 
     agent = Agent(
         config=config,
-        profiles_dir=base / "profiles",
+        profiles_dir=code_dir() / "profiles",
         messaging=messaging,
         available_services=services,
         sender=sender,
@@ -160,9 +168,10 @@ def main(argv: list[str] | None = None) -> int:
         read_param=compat.read_param,
         read_car_identity=compat.read_car_identity,
         state_path=base / "state.json",
+        updater=updater,
     )
     log.info("comma-telemetry agent %s started", __version__)
-    agent.run(lambda: stopping or disabled.exists())
+    agent.run(lambda: stopping or updater.restart or disabled.exists())
     sender.stop()
     log.info("stopped")
     return 0
