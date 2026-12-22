@@ -73,7 +73,7 @@ The DBC also carries signals that no field uses, so the discovery tool reports t
 | `hv_battery.power` | Pack voltage times pack current. Positive is discharge. |
 | `charging.active` | Parked, with current flowing into the pack. See `derive.py`. |
 | `charging.dc_fast` | Charging above 20 kW, or the truck is sending a DC current limit. |
-| `location.*` | The comma's GPS. It only runs while driving. Home Assistant keeps the last fix. |
+| `location.*` | The comma's GPS. It only runs while driving. While parked, the agent keeps sending the last fix of the drive, so the position is right even if the connection was down on arrival. The agent forgets the fix when it restarts. Home Assistant keeps the last one it received. |
 | `device.input_voltage` | 12 V at the comma harness, from `peripheralState`. Stands in for the AutoPi's `pi_voltage` and `lvbv`. |
 | `openpilot.*`, `device.*` | openpilot's own messages. |
 | `agent.cpu_usage` | The agent's own CPU use, as a percentage of one core. |

@@ -168,6 +168,46 @@ def test_stale_messages_are_left_out():
     assert "vehicle.speed" not in fields and "openpilot.onroad" not in fields
 
 
+def gps_fix(latitude, longitude, speed=0.0):
+    return NS(hasFix=True, latitude=latitude, longitude=longitude, altitude=100.0, bearingDeg=90.0, speed=speed,
+              horizontalAccuracy=1.5)
+
+
+def test_last_fix_is_sent_while_parked():
+    # GPS stops when the drive ends. If the connection was down until then, this is
+    # the only way Home Assistant learns where the car was parked.
+    agent, messaging, sender, clock = make()
+    messaging.push("deviceState", device_state(started=True))
+    messaging.push("gpsLocationExternal", gps_fix(40.0, -75.0, speed=20.0))
+    agent.step()
+    messaging.push("gpsLocationExternal", gps_fix(41.0, -76.0))
+    clock.mono += 3.0
+    agent.step()
+
+    clock.mono += 600.0
+    messaging.push("deviceState", device_state(started=False))
+    agent.step()
+    fields = sender.latest[-1]["fields"]
+    assert fields["openpilot.onroad"] is False
+    assert (fields["location.latitude"], fields["location.longitude"]) == (41.0, -76.0)
+    assert fields["location.speed"] == 0.0
+
+
+def test_last_fix_is_not_sent_while_driving():
+    agent, messaging, sender, clock = make()
+    messaging.push("deviceState", device_state(started=True))
+    messaging.push("gpsLocationExternal", gps_fix(40.0, -75.0, speed=20.0))
+    agent.step()
+
+    clock.mono += 30.0                                 # a tunnel: still driving, no fix
+    messaging.push("deviceState", device_state(started=True))
+    messaging.push("gpsLocationExternal", NS(hasFix=False, flags=0, latitude=40.0, longitude=-75.0))
+    agent.step()
+    fields = sender.latest[-1]["fields"]
+    assert fields["openpilot.onroad"] is True
+    assert not any(key.startswith("location.") for key in fields)
+
+
 def test_drive_summary_is_queued_when_the_drive_ends():
     agent, messaging, sender, clock = make()
     for _ in range(240):

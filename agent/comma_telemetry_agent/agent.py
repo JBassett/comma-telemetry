@@ -131,6 +131,7 @@ class Agent:
         self.device: dict = {}
         self.vehicle: dict = {}
         self._fork_fields: dict = {}
+        self._last_fix: dict = {}
         self._identity_at: float | None = None
         self._profile_missing_logged: str | None = None
         self._last_sent: float | None = None
@@ -275,7 +276,13 @@ class Agent:
                 location = sources.gps_fields(gps)
                 if location:
                     fields.update(location)
+                    self._last_fix = location
                     break
+        else:
+            # GPS stops when the drive ends. Keep sending where that was, because the
+            # connection may have been down when the car got there.
+            if fields.get("openpilot.onroad") is False:
+                fields.update(self._last_fix)
 
         self.deriver.apply(fields)
         fields.update(self._fork_fields)
