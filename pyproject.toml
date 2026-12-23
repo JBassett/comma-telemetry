@@ -1,6 +1,6 @@
 [project]
 name = "comma-telemetry"
-version = "0.2.1"
+version = "0.3.0"
 description = "Passive vehicle and openpilot telemetry from a comma device to Home Assistant"
 readme = "README.md"
 license = "MIT"

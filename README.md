@@ -98,7 +98,7 @@ If you have a driving problem, [stop the agent](#stop-or-remove) and check wheth
 
 ## Status
 
-comma-telemetry is early software (version 0.2). It runs on the maintainer's setup: a 2023 F-150 Lightning (Standard Range) with a comma four running StarPilot. It hasn't run on any other setup yet.
+comma-telemetry is early software (version 0.3). It runs on the maintainer's setup: a 2023 F-150 Lightning (Standard Range) with a comma four running StarPilot. It hasn't run on any other setup yet.
 
 | Part | State |
 |---|---|
