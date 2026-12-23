@@ -43,6 +43,35 @@ def _duration(seconds: float) -> str:
     return f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
 
+def _coordinates(drive: dict[str, Any], which: str) -> tuple[float, float] | None:
+    """Where the drive's "start" or "end" was, if the agent knew."""
+    latitude, longitude = _number(drive, f"{which}_latitude"), _number(drive, f"{which}_longitude")
+    return None if latitude is None or longitude is None else (latitude, longitude)
+
+
+def _map_links(drive: dict[str, Any]) -> list[str]:
+    """Google Maps links, as bare URLs because Home Assistant shows a description as plain text.
+
+    https://developers.google.com/maps/documentation/urls/get-started
+    """
+    # Fixed point, as a coordinate near 0 would otherwise get an exponent. 5 decimals are about 1 m.
+    points = {
+        which: f"{position[0]:.5f}%2C{position[1]:.5f}"
+        for which in ("start", "end")
+        if (position := _coordinates(drive, which)) is not None
+    }
+    links = [
+        f"{which.capitalize()}: https://www.google.com/maps/search/?api=1&query={point}"
+        for which, point in points.items()
+    ]
+    if len(points) == 2:
+        links.append(
+            "Directions: https://www.google.com/maps/dir/?api=1"
+            f"&origin={points['start']}&destination={points['end']}&travelmode=driving"
+        )
+    return links
+
+
 class DrivesCalendar(HubEntity, CalendarEntity):
     """One event per drive, read only.
 
@@ -98,9 +127,9 @@ class DrivesCalendar(HubEntity, CalendarEntity):
 
         Looked up when shown, so a zone added later also names earlier drives.
         """
-        latitude, longitude = _number(drive, f"{which}_latitude"), _number(drive, f"{which}_longitude")
-        if latitude is None or longitude is None:
+        if (position := _coordinates(drive, which)) is None:
             return None, None
+        latitude, longitude = position
         if (zone := async_active_zone(self.hass, latitude, longitude)) is not None:
             return zone.name, zone.name
         return None, f"{latitude}, {longitude}"
@@ -147,4 +176,6 @@ class DrivesCalendar(HubEntity, CalendarEntity):
         lines.append(f"Disengagements: {drive['disengagements']:.0f}")
         if (overrides := _number(drive, "steering_overrides")) is not None:
             lines.append(f"Steering overrides: {overrides:.0f}")
+        if links := _map_links(drive):
+            lines += ["", *links]
         return "\n".join(lines)

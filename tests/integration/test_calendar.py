@@ -17,6 +17,11 @@ URL = f"/api/webhook/{WEBHOOK_ID}"
 START = datetime(2026, 12, 22, 20, 39, 52, tzinfo=dt_util.UTC)
 HOME = {"latitude": 40.0, "longitude": -75.0}
 WORK = {"latitude": 40.2, "longitude": -75.2}
+MAPS = "https://www.google.com/maps"
+START_LINK = f"Start: {MAPS}/search/?api=1&query=40.00000%2C-75.00000"
+END_LINK = f"End: {MAPS}/search/?api=1&query=40.20000%2C-75.20000"
+DIRECTIONS_LINK = (f"Directions: {MAPS}/dir/?api=1&origin=40.00000%2C-75.00000"
+                   "&destination=40.20000%2C-75.20000&travelmode=driving")
 
 
 @pytest.fixture(autouse=True)
@@ -81,6 +86,10 @@ async def test_a_drive_becomes_an_event(hass, setup_entry, hass_client, hass_cli
         "Engaged: 90 % of the distance",
         "Disengagements: 2",
         "Steering overrides: 4",
+        "",
+        START_LINK,
+        END_LINK,
+        DIRECTIONS_LINK,
     ]
     assert hass.states.get(calendar_id(hass, entry)).state == "off"
 
@@ -146,8 +155,22 @@ async def test_a_drive_with_only_the_required_values(hass, setup_entry, hass_cli
     (event,) = await events(hass, hass_client, entry)
     assert event["description"].splitlines() == [
         "Distance: 30.0 km", "Duration: 30 min", "Speed: 60 km/h average", "Engaged: 90 % of the distance",
-        "Disengagements: 2",
+        "Disengagements: 2", "", START_LINK, END_LINK, DIRECTIONS_LINK,
     ]
+
+
+@pytest.mark.parametrize(("missing", "links"), [
+    ("start", [END_LINK]),
+    ("end", [START_LINK]),
+    ("both", []),
+])
+async def test_map_links_need_a_position(hass, setup_entry, hass_client, hass_client_no_auth, missing, links):
+    ends = ("start", "end") if missing == "both" else (missing,)
+    entry = await setup_entry()
+    await post(hass, await hass_client_no_auth(), a_drive(**{f"{end}_latitude": None for end in ends}))
+    (event,) = await events(hass, hass_client, entry)
+    assert [line for line in event["description"].splitlines() if MAPS in line] == links
+    assert event["description"] == event["description"].strip()
 
 
 async def test_only_drives_in_the_range_are_returned_in_order(hass, setup_entry, hass_client, hass_client_no_auth):

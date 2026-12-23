@@ -61,9 +61,10 @@ For each drive you get distance, duration, energy used, efficiency, engaged shar
 
 Open **Calendar** in the Home Assistant sidebar to browse your drives by day. Each drive is an event with its distance, duration, speed, energy, battery and openpilot statistics. The title names the [zones](https://www.home-assistant.io/integrations/zone/) where the drive started and ended, such as "Home → Work". If you add a zone later, earlier drives show it too.
 
+- The description ends with Google Maps URLs for the start, the end and driving directions between them. Home Assistant shows them as plain text, so copy a URL into your browser to open it. Google picks the route, so it can differ from the one you drove.
 - The integration saves every drive in its own storage, so the recorder's purge doesn't remove them.
 - The calendar starts with the last drive the integration had saved and grows from there.
-- Places need agent 0.3.0 or later. Drives from older agents show their statistics without places.
+- Places need agent 0.3.0 or later. Drives from older agents show their statistics without places or map URLs.
 - A drive appears after it ends. To trigger an automation, use the last drive's sensors instead of the calendar.
 
 Entities appear the first time the agent reports each field. Values arrive in metric units, and Home Assistant converts them to your unit system. The full field list is in [`catalog.py`](custom_components/comma_telemetry/catalog.py).
