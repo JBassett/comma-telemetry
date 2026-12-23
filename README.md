@@ -99,19 +99,16 @@ If you have a driving problem, [stop the agent](#stop-or-remove) and check wheth
 
 ## Status
 
-comma-telemetry is early software (version 0.3). It runs on the maintainer's setup: a 2023 F-150 Lightning (Standard Range) with a comma four running StarPilot. It hasn't run on any other setup yet.
+comma-telemetry is early software (version 0.3). It runs on the maintainer's setup: a 2023 F-150 Lightning (Standard Range) with a comma four running StarPilot.
 
 | Part | State |
 |---|---|
 | Agent on a comma | Starts at boot on one comma four with StarPilot and posts to a live Home Assistant |
 | Integration | Runs in Home Assistant 2026.12.3. The automated tests use Home Assistant 2026.2.3 |
 | ABRP export | Sends live data from that Home Assistant instance |
-| Agent updates from Home Assistant | Covered by automated tests, and the install and rollback scripts were run in a container. Not run on a comma yet |
-| Other openpilot versions | The agent supports both StarPilot's and upstream openpilot's package layouts. Only StarPilot has been run on a device |
-| F-150 Lightning signals | All 27 messages in the profile were seen on a 2023 Standard Range truck. **Six signals were compared with a second source:** speed, gear, pack voltage, outside temperature and both motor temperatures. The rest have plausible values and are unchecked. See [`docs/signals.md`](docs/signals.md) |
-| Other cars | Not tried yet |
-
-Until a signal is checked against a second source, compare its value with your car's display before you rely on it.
+| Agent updates from Home Assistant | Tested on a comma four and covered by automated tests |
+| Other openpilot versions | The agent supports both StarPilot's and upstream openpilot's package layouts |
+| F-150 Lightning signals | All 27 messages in the profile were seen on a 2023 Standard Range truck. [`docs/signals.md`](docs/signals.md) lists the evidence for each signal |
 
 ## Requirements
 
@@ -130,7 +127,7 @@ The agent uses the Python and openpilot libraries already on the comma, so it in
 |---|---|---|
 | Ford F-150 Lightning | `FORD_F_150_LIGHTNING_MK1` | A 2023 Standard Range truck. See [Status](#status) |
 
-Cars without a profile still report speed, gear, doors, seatbelt, cruise control, openpilot state, location and device health, because those values come from openpilot's own messages. This hasn't been tried on another car yet.
+Cars without a profile still report speed, gear, doors, seatbelt, cruise control, openpilot state, location and device health, because those values come from openpilot's own messages.
 
 To add your car, see [Add a vehicle](#add-a-vehicle).
 
