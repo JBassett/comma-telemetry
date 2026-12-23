@@ -110,3 +110,35 @@ def test_gaps_are_not_integrated():
                (3601, {"openpilot.onroad": True, "vehicle.speed": 100.0}, {}),  # an hour-long stall
                (3700, {"openpilot.onroad": False}, {})]
     assert run(tracker, samples) == []   # only a few seconds were counted, below the minimum
+
+
+def positioned_drive(fix_from, fix_until, seconds=600):
+    """A drive north at 60 km/h, with a GPS fix only between the two times."""
+    tracker = DriveTracker()
+    samples = []
+    for second in range(0, seconds + 1):
+        fields = {"openpilot.onroad": True, "vehicle.speed": 60.0}
+        if fix_from <= second <= fix_until:
+            fields |= {"location.latitude": 40.0 + second / 1000, "location.longitude": -75.0}
+        samples.append((second, fields, {}))
+    # While parked the agent keeps sending the last fix. It is not part of the drive.
+    samples.append((seconds + 1, {"openpilot.onroad": False, "location.latitude": 50.0,
+                                  "location.longitude": -80.0}, {}))
+    (summary,) = run(tracker, samples)
+    return {key: value for key, value in summary.items() if key.endswith("itude")}
+
+
+def test_a_drive_has_its_start_and_end_position():
+    assert positioned_drive(fix_from=5, fix_until=590) == {
+        "start_latitude": 40.005, "start_longitude": -75.0, "end_latitude": 40.59, "end_longitude": -75.0,
+    }
+
+
+def test_a_position_far_from_the_start_or_end_is_left_out():
+    # 60 km/h is 1 km a minute, so these fixes are 2 km from the start and the end.
+    assert set(positioned_drive(fix_from=120, fix_until=600)) == {"end_latitude", "end_longitude"}
+    assert set(positioned_drive(fix_from=0, fix_until=480)) == {"start_latitude", "start_longitude"}
+
+
+def test_a_drive_without_gps_has_no_positions():
+    assert positioned_drive(fix_from=1, fix_until=0) == {}

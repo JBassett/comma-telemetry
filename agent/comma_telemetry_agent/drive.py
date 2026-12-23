@@ -19,6 +19,9 @@ MAX_STEP_S = 3.0
 # Shorter or stationary ignition cycles are not reported as drives.
 MIN_DURATION_S = 30.0
 MIN_DISTANCE_KM = 0.1
+# GPS can take a while to start and can drop out before the end. A fix further than
+# this from where the drive started or ended does not say where that was.
+MAX_FIX_OFFSET_KM = 0.5
 
 
 def _number(value) -> float | None:
@@ -47,6 +50,11 @@ class _Drive:
     soc_end: float | None = None
     was_engaged: bool = False
     was_overriding: bool = False
+    # (latitude, longitude) of the first and last fix, and the distance driven at each.
+    first_fix: tuple[float, float] | None = None
+    first_fix_km: float = 0.0
+    last_fix: tuple[float, float] | None = None
+    last_fix_km: float = 0.0
 
 
 class DriveTracker:
@@ -123,6 +131,15 @@ class DriveTracker:
                 drive.soc_start = soc
             drive.soc_end = soc
 
+        latitude = _number(fields.get("location.latitude"))
+        longitude = _number(fields.get("location.longitude"))
+        if latitude is not None and longitude is not None:
+            drive.last_fix = (latitude, longitude)
+            drive.last_fix_km = drive.distance_km
+            if drive.first_fix is None:
+                drive.first_fix = drive.last_fix
+                drive.first_fix_km = drive.distance_km
+
     @staticmethod
     def _summary(drive: _Drive, end_ts: float, end_mono: float) -> dict | None:
         if drive.duration_s < MIN_DURATION_S or drive.distance_km < MIN_DISTANCE_KM:
@@ -160,4 +177,10 @@ class DriveTracker:
         if drive.soc_start is not None and drive.soc_end is not None:
             summary["soc_start"] = round(drive.soc_start, 1)
             summary["soc_end"] = round(drive.soc_end, 1)
+        if drive.first_fix is not None and drive.first_fix_km <= MAX_FIX_OFFSET_KM:
+            summary["start_latitude"] = round(drive.first_fix[0], 6)
+            summary["start_longitude"] = round(drive.first_fix[1], 6)
+        if drive.last_fix is not None and drive.distance_km - drive.last_fix_km <= MAX_FIX_OFFSET_KM:
+            summary["end_latitude"] = round(drive.last_fix[0], 6)
+            summary["end_longitude"] = round(drive.last_fix[1], 6)
         return summary

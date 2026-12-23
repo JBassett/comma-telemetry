@@ -94,17 +94,22 @@ class TelemetryHub:
         self.last_seen: datetime | None = None
         self.online = False
         self.last_drive: dict[str, Any] | None = None
+        # Every drive received, by ID. Kept for good, unlike the recorder's history.
+        self.drives: dict[str, dict[str, Any]] = {}
         self.totals: dict[str, float] = dict.fromkeys(TOTAL_KEYS, 0.0)
         # Drive IDs already counted, oldest first, with each drive's end time (None if unknown).
         self._drives_seen: dict[str, float | None] = {}
         # Device registry IDs of the comma and the vehicle, set by async_register_devices.
         self._device_ids: dict[str, str] = {}
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        # In a file of its own, because it grows and the other one is saved more often.
+        self._drives_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.drives")
         self._offline_timer: CALLBACK_TYPE | None = None
 
         self.signal_update = f"{DOMAIN}_{entry.entry_id}_update"
         self.signal_new_fields = f"{DOMAIN}_{entry.entry_id}_new_fields"
         self.signal_status = f"{DOMAIN}_{entry.entry_id}_status"
+        self.signal_drives = f"{DOMAIN}_{entry.entry_id}_drives"
 
         self.abrp: AbrpExporter | None = None
         options = entry.options
@@ -133,6 +138,12 @@ class TelemetryHub:
             self._drives_seen[str(item)] = float(end) if _is_number(end) else None
         last_drive = data.get("last_drive")
         self.last_drive = last_drive if isinstance(last_drive, dict) else None
+        saved = await self._drives_store.async_load()
+        if saved is not None:
+            self.drives = {str(drive["id"]): drive for drive in saved["drives"]}
+        elif self.last_drive is not None and self.last_drive.get("id"):
+            # Versions up to 0.2.1 kept only the last drive. Start with that one.
+            self.drives = {str(self.last_drive["id"]): self.last_drive}
         self.device_info = data.get("device_info", {}) or {}
         self.vehicle_info = data.get("vehicle_info", {}) or {}
         # The comma is usually off when Home Assistant restarts after an update, so
@@ -162,6 +173,7 @@ class TelemetryHub:
 
     async def async_remove_store(self) -> None:
         await self._store.async_remove()
+        await self._drives_store.async_remove()
 
     @callback
     def async_shutdown(self) -> None:
@@ -342,8 +354,14 @@ class TelemetryHub:
             self.totals["energy_used_kwh"] += energy
 
         self.last_drive = drive
+        self.drives[drive_id] = drive
+        # The agent deletes its copy once this message is accepted, so save before replying.
+        # The drives go first: if Home Assistant stops in between, the agent sends the
+        # drive again, and it replaces itself here and is counted once in the totals.
+        await self._drives_store.async_save({"drives": list(self.drives.values())})
         await self._store.async_save(self._data_to_save())
         async_dispatcher_send(self.hass, self.signal_update)
+        async_dispatcher_send(self.hass, self.signal_drives)
 
     # --- devices ---------------------------------------------------------
 

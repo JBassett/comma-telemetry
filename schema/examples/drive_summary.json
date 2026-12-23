@@ -21,6 +21,10 @@
     "energy_used_kwh": 10.25,
     "energy_source": "energy_remaining",
     "soc_start": 80.0,
-    "soc_end": 71.5
+    "soc_end": 71.5,
+    "start_latitude": 40.0,
+    "start_longitude": -75.0,
+    "end_latitude": 40.2,
+    "end_longitude": -75.2
   }
 }

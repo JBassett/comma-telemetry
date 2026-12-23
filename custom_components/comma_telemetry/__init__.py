@@ -16,7 +16,13 @@ from homeassistant.loader import async_get_integration
 from .const import DOMAIN
 from .hub import TelemetryHub
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.DEVICE_TRACKER, Platform.SENSOR, Platform.UPDATE]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.CALENDAR,
+    Platform.DEVICE_TRACKER,
+    Platform.SENSOR,
+    Platform.UPDATE,
+]
 
 type CommaTelemetryConfigEntry = ConfigEntry[TelemetryHub]
 

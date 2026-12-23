@@ -57,6 +57,15 @@ The integration creates two devices in Home Assistant.
 
 For each drive you get distance, duration, energy used, efficiency, engaged share, disengagements and steering overrides. Home Assistant also keeps lifetime totals, so resetting the comma doesn't lose them.
 
+**Drives calendar**
+
+Open **Calendar** in the Home Assistant sidebar to browse your drives by day. Each drive is an event with its distance, duration, speed, energy, battery and openpilot statistics. The title names the [zones](https://www.home-assistant.io/integrations/zone/) where the drive started and ended, such as "Home → Work". If you add a zone later, earlier drives show it too.
+
+- The integration saves every drive in its own storage, so the recorder's purge doesn't remove them.
+- The calendar starts with the last drive the integration had saved and grows from there.
+- Places need agent 0.3.0 or later. Drives from older agents show their statistics without places.
+- A drive appears after it ends. To trigger an automation, use the last drive's sensors instead of the calendar.
+
 Entities appear the first time the agent reports each field. Values arrive in metric units, and Home Assistant converts them to your unit system. The full field list is in [`catalog.py`](custom_components/comma_telemetry/catalog.py).
 
 ## How it works
@@ -82,7 +91,7 @@ The agent sends only values that are current. Each drive summary is saved on the
 - **Read-only.** The agent only subscribes to messages openpilot already publishes. It sends nothing on the CAN bus, publishes no openpilot messages, writes no openpilot settings and never opens the panda.
 - **One request from Home Assistant, and only when you make it.** Data flows from the comma to Home Assistant. The one thing Home Assistant can ask of the comma is to update the agent. It sends a version number, never code. The agent downloads that release from this repository on GitHub, and only if it's newer than the one running. To turn this off, see [Update](#update). Nothing in this project can send commands to the car.
 - **Separate from openpilot.** The agent lives in `/data/comma-telemetry`, outside `/data/openpilot`, so openpilot updates leave it alone. It runs at the lowest CPU and disk priority and reports its own CPU use, so you can watch its cost.
-- **Your data goes only to you.** The agent posts only to your Home Assistant webhook. Its only other connection is to GitHub, to download an update you asked for. Home Assistant sends data on to ABRP only if you turn that on. The data includes the car's GPS position.
+- **Your data goes only to you.** The agent posts only to your Home Assistant webhook. Its only other connection is to GitHub, to download an update you asked for. Home Assistant sends data on to ABRP only if you turn that on. The data includes the car's GPS position. Home Assistant keeps where each drive started and ended until you delete the integration.
 - **The webhook URL is a secret.** Anyone who has it can post data to the integration. Treat it like a password.
 
 If you have a driving problem, [stop the agent](#stop-or-remove) and check whether the problem persists before you report it to your fork's developers.
@@ -251,7 +260,7 @@ rm /data/comma-telemetry/disabled         # allow it to start at the next boot
 
 `uninstall.sh` leaves `/data/comma-telemetry` in place, so the config and logs survive. To remove everything, delete that folder after you run it.
 
-To remove the integration, delete it under **Settings > Devices & services > Comma Telemetry**.
+To remove the integration, delete it under **Settings > Devices & services > Comma Telemetry**. This also deletes the lifetime totals and every saved drive.
 
 ## Troubleshooting
 

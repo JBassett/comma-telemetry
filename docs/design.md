@@ -39,7 +39,7 @@ comma (in the car)                         Home Assistant                     AB
 One JSON object per POST. See `schema/telemetry-v1.schema.json`.
 
 - `telemetry`: the fields that are current right now. A field that is not current is left out. Stale values are never sent.
-- `drive_summary`: one per drive, written to disk on the device and retried until Home Assistant accepts it. Home Assistant ignores repeats by drive ID.
+- `drive_summary`: one per drive, written to disk on the device and retried until Home Assistant accepts it. Home Assistant ignores repeats by drive ID. It carries the first and last GPS fix of the drive. A fix more than 0.5 km from the start or the end is left out, because it doesn't say where the drive started or ended.
 
 Field names and units are defined once, in `custom_components/comma_telemetry/catalog.py`.
 
@@ -69,6 +69,7 @@ What this trusts: GitHub, and whoever can publish releases in this repository. T
 - Creates an entity the first time a field arrives, and remembers the set across restarts.
 - Keeps the last value while the car sleeps. A separate **Online** sensor shows whether the agent is reporting.
 - Builds lifetime totals from drive summaries, so a device reset does not lose them.
+- Saves every drive summary in a storage file of its own and shows them as a calendar. Zone names are looked up when an event is shown, so they aren't saved with the drive.
 - Forwards to ABRP when enabled, using only the fields in the current message.
 
 ## Decisions
@@ -82,6 +83,7 @@ What this trusts: GitHub, and whoever can publish releases in this repository. T
 | Where CAN is decoded | On the device | Raw CAN is far too much data to ship |
 | Where ABRP is sent from | Home Assistant | One outbound connection from the car, and tokens stay in Home Assistant |
 | Charging detection | Inferred: parked with current into the pack | The charger status codes are not understood yet |
+| Where drives are kept | The integration's own storage, not the recorder | The recorder has one retention time for every entity, and its long-term statistics hold one numeric row per hour |
 | Units on the wire | Metric (km/h, °C, kPa, kWh) | Home Assistant converts for display |
 
 Trade-off to revisit: with ABRP sent from Home Assistant, live ABRP data stops if the home connection or Home Assistant is down during a trip. Sending from the agent would remove that dependency.
@@ -126,8 +128,12 @@ From the first capture on the truck (2026-12-18, truck off, AC charging). Detail
 - Do the 56 message IDs that no DBC names carry the values that are still missing (state of health, heater power, cabin temperature)? Ten of them had changing payloads. A raw log of a drive is needed to tell.
 - Is there a passive signal for the cabin heater's power? Two leads are in `signals.md`.
 
+- Should drives with a short stop between them count as one? On the truck, a stop of 19 s split one trip into two drives. The summaries are saved as they arrive, so they can still be joined later.
+- What time should a drive get if the comma never reaches the network before the drive ends? Its clock is still wrong then, so the drive shows up on the wrong day in the calendar.
+
 ## Ideas not built yet
 
+- The route of each drive. The agent would have to record it, because the live positions are lost when the connection is down.
 - Energy added since the last drive, from the state of charge at the next start.
 - Sending ABRP directly from the agent as an option.
 - Nabu Casa cloud webhooks in the config flow.
