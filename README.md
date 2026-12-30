@@ -67,6 +67,25 @@ Open **Calendar** in the Home Assistant sidebar to browse your drives by day. Ea
 - Places need agent 0.3.0 or later. Drives from older agents show their statistics without places or map URLs.
 - A drive appears after it ends. To trigger an automation, use the last drive's sensors instead of the calendar.
 
+**Latest drives card**
+
+The integration includes a dashboard card that lists your drives by day, newest first. To add it, edit a dashboard, select **Add card**, and search for **Comma Telemetry**. You don't need to add a dashboard resource.
+
+- Scroll down to load older drives.
+- Select a drive to see its statistics and links to the start, the end and driving directions in Google Maps.
+- A new drive appears by itself. Home Assistant tells the card when a drive arrives, so the card doesn't poll.
+- In a sections view, the card fills the height you give it. In other views, or with the height set to automatic, the list is up to 400 pixels high.
+
+In YAML:
+
+```yaml
+type: custom:comma-telemetry-drives
+entity: calendar.truck_drives   # your drives calendar
+title: Latest drives            # optional
+```
+
+If the card doesn't appear right after you install or update the integration, reload the page in your browser.
+
 Entities appear the first time the agent reports each field. Values arrive in metric units, and Home Assistant converts them to your unit system. The full field list is in [`catalog.py`](custom_components/comma_telemetry/catalog.py).
 
 ## How it works

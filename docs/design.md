@@ -70,6 +70,7 @@ What this trusts: GitHub, and whoever can publish releases in this repository. T
 - Keeps the last value while the car sleeps. A separate **Online** sensor shows whether the agent is reporting.
 - Builds lifetime totals from drive summaries, so a device reset does not lose them.
 - Saves every drive summary in a storage file of its own and shows them as a calendar. Zone names are looked up when an event is shown, so they aren't saved with the drive.
+- Serves the latest drives card and loads it in every dashboard. The calendar has the number of drives as an attribute, so Home Assistant pushes a state change when a drive arrives. The card then asks for the newest drives over the websocket connection.
 - Forwards to ABRP when enabled, using only the fields in the current message.
 
 ## Decisions
@@ -84,6 +85,7 @@ What this trusts: GitHub, and whoever can publish releases in this repository. T
 | Where ABRP is sent from | Home Assistant | One outbound connection from the car, and tokens stay in Home Assistant |
 | Charging detection | Inferred: parked with current into the pack | The charger status codes are not understood yet |
 | Where drives are kept | The integration's own storage, not the recorder | The recorder has one retention time for every entity, and its long-term statistics hold one numeric row per hour |
+| How the drives card learns of a new drive | It watches the calendar's state | Home Assistant already pushes states to every open dashboard and sends them again after a reconnect or restart, so the card needs no timer and no subscription of its own |
 | Units on the wire | Metric (km/h, °C, kPa, kWh) | Home Assistant converts for display |
 
 Trade-off to revisit: with ABRP sent from Home Assistant, live ABRP data stops if the home connection or Home Assistant is down during a trip. Sending from the agent would remove that dependency.
