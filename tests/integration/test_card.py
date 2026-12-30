@@ -21,7 +21,7 @@ async def latest(client, entity_id, **request):
 async def test_the_card_gets_what_it_shows(hass, setup_entry, hass_ws_client, hass_client_no_auth):
     entry = await setup_entry()
     page = await hass_ws_client(hass)
-    assert (await latest(page, calendar_id(hass, entry)))["result"] == {"total": 0, "drives": []}
+    assert (await latest(page, calendar_id(hass, entry)))["result"] == {"total": 0, "drives": [], "credit": None}
 
     await post(hass, await hass_client_no_auth(), a_drive())
     result = (await latest(page, calendar_id(hass, entry)))["result"]

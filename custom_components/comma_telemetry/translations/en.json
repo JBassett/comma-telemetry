@@ -20,24 +20,28 @@
     "step": {
       "init": {
         "title": "Comma Telemetry options",
-        "description": "Agent webhook URL:\n\n`{webhook_url}`\n\nA Better Routeplanner export sends live data from Home Assistant to ABRP while the vehicle reports a state of charge.",
+        "description": "Agent webhook URL:\n\n`{webhook_url}`\n\nA Better Routeplanner export sends live data from Home Assistant to ABRP while the vehicle reports a state of charge.\n\nPlace lookup names the road and town where a drive started or ended outside your zones, including earlier drives. To do that, Home Assistant sends those positions to OpenStreetMap, each one once. OpenStreetMap runs this service on donated servers. Read its [usage policy]({places_policy_url}) before you turn this on.",
         "data": {
           "abrp_enabled": "Send live data to ABRP",
           "abrp_token": "ABRP user token",
           "abrp_api_key": "Iternio API key",
           "abrp_car_model": "ABRP car model code",
-          "abrp_interval": "Seconds between ABRP updates"
+          "abrp_interval": "Seconds between ABRP updates",
+          "places_enabled": "Look up place names with OpenStreetMap",
+          "places_server": "Place lookup server"
         },
         "data_description": {
           "abrp_token": "From the ABRP app: your vehicle, Live data, Generic.",
           "abrp_api_key": "Identifies the sending application. Iternio issues these on request.",
           "abrp_car_model": "Optional. A code from ABRP's car model list.",
-          "abrp_interval": "ABRP asks for one point every 5 seconds."
+          "abrp_interval": "ABRP asks for one point every 5 seconds.",
+          "places_server": "Change this only to use another Nominatim server, such as your own."
         }
       }
     },
     "error": {
-      "abrp_credentials": "ABRP export needs both the user token and the API key."
+      "abrp_credentials": "ABRP export needs both the user token and the API key.",
+      "not_a_web_address": "Enter an address that starts with https:// or http://."
     }
   }
 }

@@ -8,12 +8,13 @@ from homeassistant.const import CONF_WEBHOOK_ID
 from homeassistant.core import HomeAssistant
 
 from . import CommaTelemetryConfigEntry
-from .const import CONF_ABRP_API_KEY, CONF_ABRP_TOKEN
+from .const import CONF_ABRP_API_KEY, CONF_ABRP_TOKEN, CONF_PLACES_SERVER
 
 TO_REDACT = {
     CONF_WEBHOOK_ID,
     CONF_ABRP_TOKEN,
     CONF_ABRP_API_KEY,
+    CONF_PLACES_SERVER,
     "id",
     "location.latitude",
     "location.longitude",
@@ -45,6 +46,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: CommaTe
         "totals": hub.totals,
         "last_drive": async_redact_data(hub.last_drive, TO_REDACT) if hub.last_drive else None,
         "drives_saved": len(hub.drives),
+        "places_saved": len(hub.places),
+        "place_lookup": None if hub.place_lookup is None else {"last_error": hub.place_lookup.last_error},
         "abrp": None
         if hub.abrp is None
         else {

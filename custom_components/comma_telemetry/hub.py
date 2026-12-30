@@ -1,6 +1,7 @@
 """Receives agent messages and holds the state the entities show."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -9,6 +10,7 @@ from typing import Any
 
 from aiohttp import web
 from awesomeversion import AwesomeVersion, AwesomeVersionException
+from homeassistant.components.zone import async_active_zone
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
@@ -17,6 +19,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.location import distance
 
 from .abrp import AbrpExporter
 from .catalog import BINARY_SENSOR, COMMA, FIELDS, SENSOR, VEHICLE, FieldSpec
@@ -26,13 +29,17 @@ from .const import (
     CONF_ABRP_ENABLED,
     CONF_ABRP_INTERVAL,
     CONF_ABRP_TOKEN,
+    CONF_PLACES_ENABLED,
+    CONF_PLACES_SERVER,
     DEFAULT_ABRP_INTERVAL,
+    DEFAULT_PLACES_SERVER,
     DEVICE_MODELS,
     DOMAIN,
     MAX_PAYLOAD_BYTES,
     ONLINE_TIMEOUT_S,
     SCHEMA_VERSION,
 )
+from .places import PlaceLookup, PlaceLookupError, Position, drive_position, key_position, place_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,6 +47,8 @@ STORAGE_VERSION = 1
 MAX_DRIVE_IDS = 100
 MAX_UNKNOWN_KEYS = 100
 MAX_STATUS_LENGTH = 200
+# GPS puts the same parking space somewhere else each time, so places this close share a name.
+SAME_PLACE_M = 50
 
 TOTAL_KEYS = (
     "drives",
@@ -96,6 +105,8 @@ class TelemetryHub:
         self.last_drive: dict[str, Any] | None = None
         # Every drive received, by ID. Kept for good, unlike the recorder's history.
         self.drives: dict[str, dict[str, Any]] = {}
+        # Names of starts and ends that were looked up, by place_key. Empty if there is none.
+        self.places: dict[str, str] = {}
         self.totals: dict[str, float] = dict.fromkeys(TOTAL_KEYS, 0.0)
         # Drive IDs already counted, oldest first, with each drive's end time (None if unknown).
         self._drives_seen: dict[str, float | None] = {}
@@ -121,6 +132,10 @@ class TelemetryHub:
                 options.get(CONF_ABRP_CAR_MODEL),
                 float(options.get(CONF_ABRP_INTERVAL, DEFAULT_ABRP_INTERVAL)),
             )
+        self.place_lookup: PlaceLookup | None = None
+        self._naming: asyncio.Task[None] | None = None
+        if options.get(CONF_PLACES_ENABLED):
+            self.place_lookup = PlaceLookup(hass, options.get(CONF_PLACES_SERVER) or DEFAULT_PLACES_SERVER)
 
     # --- persistence -----------------------------------------------------
 
@@ -141,6 +156,7 @@ class TelemetryHub:
         saved = await self._drives_store.async_load()
         if saved is not None:
             self.drives = {str(drive["id"]): drive for drive in saved["drives"]}
+            self.places = saved.get("places", {})
         elif self.last_drive is not None and self.last_drive.get("id"):
             # Versions up to 0.2.1 kept only the last drive. Start with that one.
             self.drives = {str(self.last_drive["id"]): self.last_drive}
@@ -170,6 +186,9 @@ class TelemetryHub:
             "agent": {"version": self.agent_version, "can_update": self.agent_can_update},
             "update_request": self.update_request,
         }
+
+    async def _async_save_drives(self) -> None:
+        await self._drives_store.async_save({"drives": list(self.drives.values()), "places": self.places})
 
     async def async_remove_store(self) -> None:
         await self._store.async_remove()
@@ -358,10 +377,58 @@ class TelemetryHub:
         # The agent deletes its copy once this message is accepted, so save before replying.
         # The drives go first: if Home Assistant stops in between, the agent sends the
         # drive again, and it replaces itself here and is counted once in the totals.
-        await self._drives_store.async_save({"drives": list(self.drives.values())})
+        await self._async_save_drives()
         await self._store.async_save(self._data_to_save())
         async_dispatcher_send(self.hass, self.signal_update)
         async_dispatcher_send(self.hass, self.signal_drives)
+        self.async_name_places()
+
+    # --- place names -----------------------------------------------------
+
+    @callback
+    def async_name_places(self) -> None:
+        """Look up the starts and ends without a name in the background, if the user wants that."""
+        if self.place_lookup is None or (self._naming is not None and not self._naming.done()):
+            return
+        self._naming = self.entry.async_create_background_task(
+            self.hass, self._async_name_places(self.place_lookup), name=f"{DOMAIN}_name_places"
+        )
+
+    async def _async_name_places(self, lookup: PlaceLookup) -> None:
+        # Looks for the next one each time, so a drive that arrives meanwhile goes first.
+        while (position := self._next_unnamed()) is not None:
+            if (name := self._name_nearby(position)) is None:
+                try:
+                    name = await lookup.async_name(position)
+                except PlaceLookupError:
+                    return  # Don't insist. The next drive or restart starts this again.
+            self.places[place_key(position)] = name
+            await self._async_save_drives()
+            async_dispatcher_send(self.hass, self.signal_drives)
+
+    def _next_unnamed(self) -> Position | None:
+        """The most recent start or end that is in no zone and hasn't been looked up."""
+        for drive in reversed(self.drives.values()):
+            for which in ("end", "start"):
+                position = drive_position(drive, which)
+                if (
+                    position is not None
+                    and -90 <= position[0] <= 90
+                    and -180 <= position[1] <= 180
+                    and place_key(position) not in self.places
+                    and async_active_zone(self.hass, *position) is None
+                ):
+                    return position
+        return None
+
+    def _name_nearby(self, position: Position) -> str | None:
+        """The name of the nearest place looked up before, if that is as good as the same place."""
+        nearby = [
+            (meters, name)
+            for key, name in self.places.items()
+            if (meters := distance(*position, *key_position(key))) is not None and meters <= SAME_PLACE_M
+        ]
+        return min(nearby)[1] if nearby else None
 
     # --- devices ---------------------------------------------------------
 

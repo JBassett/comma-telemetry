@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 import voluptuous as vol
 from homeassistant.auth.permissions.const import POLICY_READ
@@ -24,6 +24,7 @@ from .catalog import COMMA
 from .const import DOMAIN
 from .entity import HubEntity
 from .hub import TelemetryHub
+from .places import ATTRIBUTION, ATTRIBUTION_URL, drive_position, place_key
 
 
 async def async_setup_entry(
@@ -72,10 +73,13 @@ def _duration(seconds: float) -> str:
     return f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
 
-def _coordinates(drive: dict[str, Any], which: str) -> tuple[float, float] | None:
-    """Where the drive's "start" or "end" was, if the agent knew."""
-    latitude, longitude = _number(drive, f"{which}_latitude"), _number(drive, f"{which}_longitude")
-    return None if latitude is None or longitude is None else (latitude, longitude)
+class _Place(NamedTuple):
+    """One end of a drive."""
+
+    name: str | None = None
+    # The name, or the coordinates of a place without one.
+    location: str | None = None
+    from_openstreetmap: bool = False
 
 
 def _map_links(drive: dict[str, Any]) -> list[tuple[str, str]]:
@@ -87,7 +91,7 @@ def _map_links(drive: dict[str, Any]) -> list[tuple[str, str]]:
     points = {
         which: f"{position[0]:.5f}%2C{position[1]:.5f}"
         for which in ("start", "end")
-        if (position := _coordinates(drive, which)) is not None
+        if (position := drive_position(drive, which)) is not None
     }
     links = [
         (which.capitalize(), f"https://www.google.com/maps/search/?api=1&query={point}")
@@ -124,7 +128,15 @@ class DrivesCalendar(HubEntity, CalendarEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         # The state is always off, so without this nothing would change when a drive
         # arrives. The latest drives card loads its drives again when it does.
-        return {"drives": len(self.hub.drives)}
+        # The same goes for the names of places, which come in after the drive.
+        attributes = {"drives": len(self.hub.drives)}
+        if self.hub.places:
+            attributes["places_looked_up"] = len(self.hub.places)
+        return attributes
+
+    @property
+    def attribution(self) -> str | None:
+        return ATTRIBUTION if self.hub.places else None
 
     def _drives(self) -> list[tuple[datetime, datetime, dict[str, Any]]]:
         """Start, end and summary of every drive that has usable times, oldest first."""
@@ -149,6 +161,7 @@ class DrivesCalendar(HubEntity, CalendarEntity):
         drives = self._drives()
         return {
             "total": len(drives),
+            "credit": {"name": ATTRIBUTION, "url": ATTRIBUTION_URL} if self.hub.places else None,
             "drives": [
                 {
                     "id": str(drive["id"]),
@@ -170,12 +183,12 @@ class DrivesCalendar(HubEntity, CalendarEntity):
             end=end,
             summary=f"{self._title(drive)} ({self._distance(drive['distance_km'])})",
             description=self._description(drive),
-            location=self._place(drive, "end")[1],
+            location=self._place(drive, "end").location,
             uid=str(drive["id"]),
         )
 
     def _title(self, drive: dict[str, Any]) -> str:
-        origin, destination = self._place(drive, "start")[0], self._place(drive, "end")[0]
+        origin, destination = self._place(drive, "start").name, self._place(drive, "end").name
         if origin and destination:
             return f"{origin} → {destination}"
         if destination:
@@ -184,17 +197,18 @@ class DrivesCalendar(HubEntity, CalendarEntity):
             return f"Drive from {origin}"
         return "Drive"
 
-    def _place(self, drive: dict[str, Any], which: str) -> tuple[str | None, str | None]:
-        """The zone at one end of the drive, and that or the coordinates as its location.
+    def _place(self, drive: dict[str, Any], which: str) -> _Place:
+        """The zone at one end of the drive, or else the road and town if they were looked up.
 
-        Looked up when shown, so a zone added later also names earlier drives.
+        Worked out when shown, so a zone added later also names earlier drives.
         """
-        if (position := _coordinates(drive, which)) is None:
-            return None, None
-        latitude, longitude = position
-        if (zone := async_active_zone(self.hass, latitude, longitude)) is not None:
-            return zone.name, zone.name
-        return None, f"{latitude}, {longitude}"
+        if (position := drive_position(drive, which)) is None:
+            return _Place()
+        if (zone := async_active_zone(self.hass, *position)) is not None:
+            return _Place(zone.name, zone.name)
+        if name := self.hub.places.get(place_key(position)):
+            return _Place(name, name, from_openstreetmap=True)
+        return _Place(location=f"{position[0]}, {position[1]}")
 
     @property
     def _miles(self) -> bool:
@@ -218,6 +232,8 @@ class DrivesCalendar(HubEntity, CalendarEntity):
         if links := _map_links(drive):
             # Bare URLs, because Home Assistant shows a description as plain text.
             lines += ["", *(f"{name}: {url}" for name, url in links)]
+        if any(self._place(drive, which).from_openstreetmap for which in ("start", "end")):
+            lines += ["", f"Place names: {ATTRIBUTION}, {ATTRIBUTION_URL}"]
         return "\n".join(lines)
 
     def _details(self, drive: dict[str, Any]) -> list[tuple[str, str]]:

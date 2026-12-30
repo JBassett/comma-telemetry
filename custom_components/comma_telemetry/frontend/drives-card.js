@@ -67,10 +67,12 @@ const STYLE = `
   a { color: var(--primary-color); font-size: var(--ha-font-size-m, 14px); }
   .status { margin: 0; padding: 12px 16px; }
   .status:empty { padding: 0; height: 1px; }
+  .credit { margin: 0; padding: 4px 16px; border-top: 1px solid var(--divider-color); text-align: end; }
+  .credit a { color: var(--secondary-text-color); font-size: var(--ha-font-size-s, 12px); }
   button { padding: 0; border: 0; background: none; color: var(--primary-color); font: inherit; cursor: pointer; }
 `;
 
-/** Text goes in as text nodes, never as HTML: titles hold zone names. */
+/** Text goes in as text nodes, never as HTML: titles hold zone and place names. */
 function element(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
@@ -96,6 +98,10 @@ function dateFormatter({ locale, config }) {
   });
 }
 
+function link({ name, url }) {
+  return element("a", { href: url, target: "_blank", rel: "noreferrer" }, name);
+}
+
 function dayRow(day) {
   return element("li", { class: "day" }, element("h3", {}, day));
 }
@@ -105,9 +111,7 @@ function driveRow(drive, time) {
     ({ name, value }) => [element("dt", {}, name), element("dd", {}, value)],
   )));
   if (drive.links.length) {
-    more.append(element("div", { class: "links" }, ...drive.links.map(
-      ({ name, url }) => element("a", { href: url, target: "_blank", rel: "noreferrer" }, name),
-    )));
+    more.append(element("div", { class: "links" }, ...drive.links.map(link)));
   }
   return element("li", { class: "drive" }, element("details", {},
     element("summary", {},
@@ -143,8 +147,9 @@ class LatestDrivesCard extends HTMLElement {
     this._list = element("ul");
     this._status = element("p", { class: "status", role: "status" });
     this._scroll = element("div", { class: "scroll" }, this._list, this._status);
+    this._creditLine = element("p", { class: "credit" });
     this.attachShadow({ mode: "open" }).append(
-      element("style", {}, STYLE), element("ha-card", {}, this._heading, this._scroll),
+      element("style", {}, STYLE), element("ha-card", {}, this._heading, this._scroll, this._creditLine),
     );
     // The status line ends the list, so older drives load shortly before it comes into view.
     this._end = new IntersectionObserver((entries) => {
@@ -193,6 +198,7 @@ class LatestDrivesCard extends HTMLElement {
   _reset() {
     this._drives = [];
     this._total = 0;
+    this._credit = null; // who to credit for the place names, if any
     this._rows = new Map();
     this._shown = undefined;
     this._request = undefined;
@@ -228,12 +234,13 @@ class LatestDrivesCard extends HTMLElement {
     this._error = undefined;
     this._render();
     try {
-      const { drives, total } = await this._hass.callWS({
+      const { drives, total, credit } = await this._hass.callWS({
         type: "comma_telemetry/latest_drives", entity_id: this._config.entity, limit,
       });
       if (request !== this._request) return; // a later request has replaced this one
       this._drives = drives;
       this._total = total;
+      this._credit = credit;
     } catch (error) {
       if (request !== this._request) return;
       console.error(`${TAG}: loading the drives failed`, error);
@@ -273,6 +280,8 @@ class LatestDrivesCard extends HTMLElement {
       gone.remove();
     }
 
+    this._creditLine.hidden = !this._credit;
+    this._creditLine.replaceChildren(...(this._credit ? [link(this._credit)] : []));
     this._status.replaceChildren(...this._statusContent());
     // Observing again reports the current position, in case one page did not fill the card.
     // Reports from before this change no longer count.

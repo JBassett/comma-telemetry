@@ -19,6 +19,11 @@ CONF_ABRP_CAR_MODEL = "abrp_car_model"
 CONF_ABRP_INTERVAL = "abrp_interval"
 DEFAULT_ABRP_INTERVAL = 5
 
+CONF_PLACES_ENABLED = "places_enabled"
+CONF_PLACES_SERVER = "places_server"
+DEFAULT_PLACES_SERVER = "https://nominatim.openstreetmap.org"
+PLACES_POLICY_URL = "https://operations.osmfoundation.org/policies/nominatim/"
+
 DEVICE_MODELS = {
     "mici": "comma four",
     "tizi": "comma 3X",

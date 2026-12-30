@@ -27,6 +27,7 @@ Vehicle-specific data needs a profile for your car. The Ford F-150 Lightning has
 - [Install](#install)
 - [Update](#update)
 - [ABRP export](#abrp-export)
+- [Place names](#place-names)
 - [Stop or remove](#stop-or-remove)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
@@ -59,7 +60,7 @@ For each drive you get distance, duration, energy used, efficiency, engaged shar
 
 **Drives calendar**
 
-Open **Calendar** in the Home Assistant sidebar to browse your drives by day. Each drive is an event with its distance, duration, speed, energy, battery and openpilot statistics. The title names the [zones](https://www.home-assistant.io/integrations/zone/) where the drive started and ended, such as "Home → Work". If you add a zone later, earlier drives show it too.
+Open **Calendar** in the Home Assistant sidebar to browse your drives by day. Each drive is an event with its distance, duration, speed, energy, battery and openpilot statistics. The title names the [zones](https://www.home-assistant.io/integrations/zone/) where the drive started and ended, such as "Home → Work". If you add a zone later, earlier drives show it too. For places outside your zones, you can turn on [place names](#place-names) to see the road and town.
 
 - The description ends with Google Maps URLs for the start, the end and driving directions between them. Home Assistant shows them as plain text, so copy a URL into your browser to open it. Google picks the route, so it can differ from the one you drove.
 - The integration saves every drive in its own storage, so the recorder's purge doesn't remove them.
@@ -111,7 +112,7 @@ The agent sends only values that are current. Each drive summary is saved on the
 - **Read-only.** The agent only subscribes to messages openpilot already publishes. It sends nothing on the CAN bus, publishes no openpilot messages, writes no openpilot settings and never opens the panda.
 - **One request from Home Assistant, and only when you make it.** Data flows from the comma to Home Assistant. The one thing Home Assistant can ask of the comma is to update the agent. It sends a version number, never code. The agent downloads that release from this repository on GitHub, and only if it's newer than the one running. To turn this off, see [Update](#update). Nothing in this project can send commands to the car.
 - **Separate from openpilot.** The agent lives in `/data/comma-telemetry`, outside `/data/openpilot`, so openpilot updates leave it alone. It runs at the lowest CPU and disk priority and reports its own CPU use, so you can watch its cost.
-- **Your data goes only to you.** The agent posts only to your Home Assistant webhook. Its only other connection is to GitHub, to download an update you asked for. Home Assistant sends data on to ABRP only if you turn that on. The data includes the car's GPS position. Home Assistant keeps where each drive started and ended until you delete the integration.
+- **Your data goes only to you.** The agent posts only to your Home Assistant webhook. Its only other connection is to GitHub, to download an update you asked for. The data includes the car's GPS position. Home Assistant sends data on only if you turn that on: live data to ABRP, or where drives started and ended to OpenStreetMap for [place names](#place-names). Home Assistant keeps where each drive started and ended until you delete the integration.
 - **The webhook URL is a secret.** Anyone who has it can post data to the integration. Treat it like a password.
 
 If you have a driving problem, [stop the agent](#stop-or-remove) and check whether the problem persists before you report it to your fork's developers.
@@ -265,6 +266,26 @@ The export runs in Home Assistant, so Home Assistant must be reachable while you
 
 If another device already sends live data to ABRP for this vehicle, turn that off first. Two senders on one token would feed ABRP two sets of readings.
 
+## Place names
+
+The drives calendar and the latest drives card name the zones where a drive started and ended. For other places, Home Assistant can look up the road and town with [OpenStreetMap](https://www.openstreetmap.org), for example "Home → Lincoln Square, Gettysburg". This is off by default, because it sends positions to an outside service.
+
+1. Read the [usage policy](https://operations.osmfoundation.org/policies/nominatim/) of OpenStreetMap's lookup service, Nominatim. It runs on donated servers, limits how much you can use it, and asks you not to send personal or confidential data. Decide whether your positions are fine to send.
+2. In Home Assistant, open the integration and choose **Configure**.
+3. Turn on **Look up place names with OpenStreetMap**.
+
+What to expect:
+
+- **What is sent:** the start and end positions of drives, rounded to about 10 m, and your Home Assistant's language. The server also sees your IP address. Positions inside your zones aren't sent.
+- **Earlier drives** get names too, newest first. Home Assistant sends at most one request every 15 seconds, so a long list takes a while.
+- **Each place is looked up once.** Home Assistant saves the name and uses it again for places within 50 m. The names stay if you turn the lookup off.
+- **Names are approximate.** The position can be up to 0.5 km from where the drive really started or ended, and the nearest road on the map isn't always the one you used. Some places have only a county, or no name.
+- **If a lookup fails,** Home Assistant tries again after the next drive or restart.
+
+To use another Nominatim server, such as [your own](https://nominatim.org/release-docs/latest/admin/Installation/), enter its address under **Place lookup server**.
+
+The names are © OpenStreetMap contributors, available under the [Open Database License](https://www.openstreetmap.org/copyright).
+
 ## Stop or remove
 
 On the comma:
@@ -277,7 +298,7 @@ rm /data/comma-telemetry/disabled         # allow it to start at the next boot
 
 `uninstall.sh` leaves `/data/comma-telemetry` in place, so the config and logs survive. To remove everything, delete that folder after you run it.
 
-To remove the integration, delete it under **Settings > Devices & services > Comma Telemetry**. This also deletes the lifetime totals and every saved drive.
+To remove the integration, delete it under **Settings > Devices & services > Comma Telemetry**. This also deletes the lifetime totals, every saved drive and the saved place names.
 
 ## Troubleshooting
 
@@ -292,7 +313,7 @@ To remove the integration, delete it under **Settings > Devices & services > Com
 - **An agent update doesn't finish.** Open the **Agent** update entity. It shows what the update is waiting for, or why the last attempt failed. The agent's log has the details.
 - **The agent's log** is at `/data/comma-telemetry/log/agent.log` on the comma.
 
-To share details in a bug report, open the integration's menu and select **Download diagnostics**. The file leaves out the webhook ID, the ABRP credentials and the GPS position. Read it before you post it.
+To share details in a bug report, open the integration's menu and select **Download diagnostics**. The file leaves out the webhook ID, the ABRP credentials, the GPS position and the place names. Read it before you post it.
 
 ## Contributing
 
@@ -398,4 +419,4 @@ The Lightning signal definitions come from [opendbc](https://github.com/commaai/
 
 MIT. See [`LICENSE`](LICENSE).
 
-Not affiliated with comma.ai, Ford, Home Assistant or Iternio.
+Not affiliated with comma.ai, Ford, Home Assistant, Iternio or OpenStreetMap.
